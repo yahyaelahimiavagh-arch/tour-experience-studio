@@ -94,9 +94,11 @@ PR #6 merged at `729ae7c72c942f243b82765c7696d45fbaa95c76`. CI run 52127662130 p
 
 | Task | Status | Evidence / remaining verification |
 |---|---|---|
-| P06-T01 | Source implemented; CI pending | Separate one-time assistant invitation, distinct grant, local director approval, explicit video-only local preview/publish, foreground/lease termination. Native camera permission/preview unverified. |
-| P06-T02 | Source implemented; CI pending | Director preview + selected source, authenticated direct assistant-to-guest video SDP jobs, one video track direction gate, scoped tickets/epoch, optional guest renderer. Exact pinned Android plugin cannot forward remote tracks through addTrack/addTransceiver/replaceTrack, so no director media relay. Physical three-phone playback/WAN-free proof pending. |
+| P06-T01 | Source checks passed; device pending | Separate one-time assistant invitation, distinct grant, local director approval, explicit video-only local preview/publish, foreground/lease termination. Native camera permission/preview unverified. |
+| P06-T02 | Source checks passed; device pending | Director preview + selected source, authenticated direct assistant-to-guest video SDP jobs, one video track direction gate, scoped tickets/epoch, optional guest renderer. Exact pinned Android plugin cannot forward remote tracks through addTrack/addTransceiver/replaceTrack, so no director media relay. Physical three-phone playback/WAN-free proof pending. |
 | P06-T03 | Partial | Separate audio/video peers, conservative 640×360/15 fps requested profile and two viewer software cap, audio connection/status degradation revokes video grant, manual voice-only pause, periodic cooperative remote shutdown. No measured adaptive bitrate, latency or capacity. |
 | P06-T04 | Pending | Authorized still-image sources and switching. |
 
-Trust boundary remains development-only private LAN; remote peer stop occurs via grant poll, not instantaneous cryptographic revocation. No paid services, no recordings, no APK/AAB/IPA. Native soundtrack injection remains open. Next: source checks and P06 voice-priority/adaptive/still-source follow-up.
+Trust boundary remains development-only private LAN; remote peer stop occurs via grant poll, not instantaneous cryptographic revocation. No paid services, no recordings, no APK/AAB/IPA. Native soundtrack injection remains open. Next: P06 voice-priority/adaptive/still-source follow-up.
+
+PR #7 merged at `42bd797e0573e7131901e11fff4ec5815de58d06`. CI run 52129746446 passed: Flutter analyzer no issues, 54 Dart tests passed (7 new video authority/SDP/lease and loopback director-camera-guest tests), Android read-only capture host test and C++ mixer tests passed. These tests verify the control plane and state transitions, not physical video delivery or media quality. P06-T03/T04 and native device evidence remain open. No APK/AAB/IPA.
