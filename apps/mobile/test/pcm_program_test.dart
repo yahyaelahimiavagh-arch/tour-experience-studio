@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tour_experience_studio/domain.dart';
 import 'package:tour_experience_studio/program/pcm_wire.dart';
 import 'package:tour_experience_studio/program/program_platform.dart';
 import 'package:tour_experience_studio/session/lan_room_protocol.dart';
