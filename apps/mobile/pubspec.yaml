@@ -12,6 +12,7 @@ dependencies:
   # Resolved and source-checked with Flutter 3.50.4 in P01.
   flutter_webrtc: 1.8.0
   qr_flutter: 4.1.0
+  crypto: ^3.0.6
 
 dev_dependencies:
   flutter_test:

@@ -8,6 +8,7 @@ on:
       - 'native/audio/**'
       - 'tests/native/**'
       - 'scripts/test-native-mixer.sh'
+      - 'scripts/inspect-webrtc-audio.py'
   pull_request:
     paths:
       - 'apps/mobile/**'
@@ -15,6 +16,7 @@ on:
       - 'native/audio/**'
       - 'tests/native/**'
       - 'scripts/test-native-mixer.sh'
+      - 'scripts/inspect-webrtc-audio.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,6 +35,8 @@ jobs:
           flutter-version: '3.50.4'
       - name: Resolve dependencies
         run: flutter pub get
+      - name: Inspect resolved WebRTC audio interfaces
+        run: python3 ../../scripts/inspect-webrtc-audio.py
       - name: Analyze
         run: flutter analyze
       - name: Test

@@ -45,3 +45,7 @@ See [the local media feasibility notes](docs/architecture/p01-feasibility.md). T
 ## P02 local audio room
 
 The next development-only source mode is documented in [P02 audio room](docs/architecture/p02-audio-room.md). It exposes a private room QR/paste invitation, anonymous guest membership, mute, status and explicit rejoin with a configurable five-slot test cap. Camera scanning and physical media/network proofs are still pending.
+
+## P03 live audio studio
+
+See [the studio source and outbound-audio gate](docs/architecture/p03-live-audio-studio.md). The native two-deck DSP and PCM16 boundary are tested separately; P02 room audio remains microphone-only until a real WebRTC program source is integrated.

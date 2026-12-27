@@ -36,3 +36,14 @@ P00 CI follow-up: SDK 3.50.4 previously resolved dependencies; analyzer failed o
 P02 is available only via the development flag. The five-slot software cap is a deliberately conservative test setting, not proven hardware capacity. P01 audio-mix injection and physical gates remain open. No APK/AAB/IPA. See docs/architecture/p02-audio-room.md.
 
 P02 PR #2 merged at `6aee28a82b6ebb162d383b9445e05f907c04daea`. CI run 52118259617 passed: Flutter analyzer no issues, 14 Dart tests passed, native mixer tests passed. Source checks include authority, protocol and SDP-policy tests with synthetic data. Actual phones, QR camera scan, audio output, physical capacity and WAN-free behavior remain unverified. Next: P03 studio core, while maintaining the P01 outbound mixer injection gate.
+
+## P03 — live audio studio source implementation
+
+| Task | Status | Evidence / remaining verification |
+|---|---|---|
+| P03-T01 | Source implemented; CI pending | Explicit rights confirmation, bounded local WAV import, SHA-256 integrity, manifest and 480-frame reader. Native file picker/resampling deferred. |
+| P03-T02 | Native DSP tests passed; injection pending | Two-deck crossfade/retarget, independent gain/mute and C PCM16 callback boundary. Outgoing WebRTC program does not yet use it. |
+| P03-T03 | Native DSP tests passed; device pending | Hysteresis/hold, ducking, gain ramps, voice-first peak protection and output meters; controlled fixture evidence only, no production lookahead limiter. |
+| P03-T04 | Source implemented; CI pending | Opt-in configuration preview, validated studio controls and blocked live commands until a program source is ready. Actual live meters/remote playback not available. |
+
+P03 documents the critical P01-T03 integration gate; P02 room currently sends mic only. No protected music fetched, no music played through the phone speaker as a workaround. Source-level capability inspection of the already-resolved WebRTC package added to CI. No app packages.
