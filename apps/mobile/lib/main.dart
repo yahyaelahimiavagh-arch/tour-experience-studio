@@ -6,6 +6,7 @@ import 'dev/lan_spike_screen.dart';
 import 'dev/room_session_screen.dart';
 import 'dev/studio_config_screen.dart';
 import 'dev/scene_route_screen.dart';
+import 'dev/route_preparation_screen.dart';
 
 void main() => runApp(const TourExperienceStudio());
 
@@ -23,7 +24,9 @@ class TourExperienceStudio extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: const bool.fromEnvironment('TES_ENABLE_ROUTE_STUDIO')
+      home: const bool.fromEnvironment('TES_ENABLE_ROUTE_PREPARATION')
+          ? const RoutePreparationScreen()
+          : const bool.fromEnvironment('TES_ENABLE_ROUTE_STUDIO')
           ? const SceneRouteScreen()
           : const bool.fromEnvironment('TES_ENABLE_AUDIO_STUDIO')
           ? const StudioConfigScreen()

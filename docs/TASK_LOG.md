@@ -75,3 +75,15 @@ PR #4 merged at `1a1b09cc06a1f8be2a03d4e1c5ce84351550873a`. Source checks run 52
 No paid cloud/maps service, location data persistence/upload, native runner or distributable artifact. P01-T03 remains mic-only. Next: P05 versioned manifest/route preparation and source-safe approved cue integration.
 
 PR #5 merged at `aaa0065eacbd32c636c83da93aa503c227123ed7`. CI run 52126124807 passed: geolocator 14.0.2 resolved, Flutter analyzer had no issues, all 35 Dart tests passed (11 new location/route tests), Android read-only capture host test and C++ mixer tests passed. Earlier strict typing/Material compatibility and widget viewport test issues were corrected. The final widget test demonstrates selecting a route pin and approving a cue with zero platform-location calls. No physical GPS, map provider, native runner, real program soundtrack or distribution artifact verified/produced.
+
+## P05 — route preparation source
+
+| Task | Status | Evidence / remaining verification |
+|---|---|---|
+| P05-T01 | Source implemented; CI pending | Draft editor, ordered stop CRUD/reorder, validated coordinates and trigger policy, narration-only stops, local WAV chooser and explicit rights import. Native picker and UI on device pending. |
+| P05-T02 | Source implemented; CI pending | Bounded schema/versioned private JSON cache, optimistic revision, immutable prior versions, damaged-head status, atomic staging and exact authorized audio hashes. Real device storage/crash proof pending. |
+| P05-T03 | Source implemented; CI pending | Allowlisted guest DTO and read-only itinerary/version history; guest delivery via authorized session pending. |
+| P05-T04 | Source implemented; CI pending | Fictional route draft and synthetic silence test fixtures, saved director/manual route preview and cue-time asset/revision preflight. Actual GPS, transport and on-air mixer still pending. |
+| P04-T04 | Partial | Saved-manifest exact cue asset/hash verification before consuming current prompt, no unbound playback or on-air claim. Room authority + actual native program source still open. |
+
+No APK/AAB/IPA, map key, paid dependency, copyrighted media, live-location history or public distribution; route and audio data remain app-private. Next: source checks; P06 visual studio, retaining critical P01/P03 native injection and real-device gates.

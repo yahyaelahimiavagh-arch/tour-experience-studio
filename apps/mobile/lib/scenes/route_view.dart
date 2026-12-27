@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 import 'scene_engine.dart';
 
-/// Local route display metadata; P05 will persist validated versions.
+/// Local route display metadata derived from prepared route revisions.
 class RouteStop {
   RouteStop({required this.scene, required this.title}) {
     if (title.trim().isEmpty) throw ArgumentError('Empty stop title');
