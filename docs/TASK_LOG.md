@@ -80,10 +80,12 @@ PR #5 merged at `aaa0065eacbd32c636c83da93aa503c227123ed7`. CI run 52126124807 p
 
 | Task | Status | Evidence / remaining verification |
 |---|---|---|
-| P05-T01 | Source implemented; CI pending | Draft editor, ordered stop CRUD/reorder, validated coordinates and trigger policy, narration-only stops, local WAV chooser and explicit rights import. Native picker and UI on device pending. |
-| P05-T02 | Source implemented; CI pending | Bounded schema/versioned private JSON cache, optimistic revision, immutable prior versions, damaged-head status, atomic staging and exact authorized audio hashes. Real device storage/crash proof pending. |
-| P05-T03 | Source implemented; CI pending | Allowlisted guest DTO and read-only itinerary/version history; guest delivery via authorized session pending. |
-| P05-T04 | Source implemented; CI pending | Fictional route draft and synthetic silence test fixtures, saved director/manual route preview and cue-time asset/revision preflight. Actual GPS, transport and on-air mixer still pending. |
+| P05-T01 | Source checks passed; device pending | Draft editor, ordered stop CRUD/reorder, validated coordinates and trigger policy, narration-only stops, local WAV chooser and explicit rights import. Native picker and UI on device pending. |
+| P05-T02 | Source checks passed; device pending | Bounded schema/versioned private JSON cache, optimistic revision, immutable prior versions, damaged-head status, atomic staging and exact authorized audio hashes. Real device storage/crash proof pending. |
+| P05-T03 | Source checks passed; device pending | Allowlisted guest DTO and read-only itinerary/version history; guest delivery via authorized session pending. |
+| P05-T04 | Source checks passed; device pending | Fictional route draft and synthetic silence test fixtures, saved director/manual route preview and cue-time asset/revision preflight. Actual GPS, transport and on-air mixer still pending. |
 | P04-T04 | Partial | Saved-manifest exact cue asset/hash verification before consuming current prompt, no unbound playback or on-air claim. Room authority + actual native program source still open. |
 
-No APK/AAB/IPA, map key, paid dependency, copyrighted media, live-location history or public distribution; route and audio data remain app-private. Next: source checks; P06 visual studio, retaining critical P01/P03 native injection and real-device gates.
+No APK/AAB/IPA, map key, paid dependency, copyrighted media, live-location history or public distribution; route and audio data remain app-private. Next: P06 visual studio, retaining critical P01/P03 native injection and real-device gates.
+
+PR #6 merged at `729ae7c72c942f243b82765c7696d45fbaa95c76`. CI run 52127662130 passed: path_provider 2.1.7 and file_selector 1.0.3 resolved; Flutter analyzer no issues; 47 Dart tests passed (12 new tests for versioned store, route schema, cue preflight, rights-confirmed stream import, guest allowlist, and Flutter stop/guest widgets); Android read-only capture host test and C++ mixer tests passed. All storage and media fixtures were local and synthetic. Native picker/device filesystem/GPS/guest delivery, direct WebRTC mixer injection and actual on-air program playback remain unverified. No APK/AAB/IPA.
