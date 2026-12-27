@@ -41,9 +41,11 @@ P02 PR #2 merged at `6aee28a82b6ebb162d383b9445e05f907c04daea`. CI run 521182596
 
 | Task | Status | Evidence / remaining verification |
 |---|---|---|
-| P03-T01 | Source implemented; CI pending | Explicit rights confirmation, bounded local WAV import, SHA-256 integrity, manifest and 480-frame reader. Native file picker/resampling deferred. |
+| P03-T01 | Source checks passed; platform pending | Explicit rights confirmation, bounded local WAV import, SHA-256 integrity, manifest and 480-frame reader. Native file picker/resampling deferred. |
 | P03-T02 | Native DSP tests passed; injection pending | Two-deck crossfade/retarget, independent gain/mute and C PCM16 callback boundary. Outgoing WebRTC program does not yet use it. |
 | P03-T03 | Native DSP tests passed; device pending | Hysteresis/hold, ducking, gain ramps, voice-first peak protection and output meters; controlled fixture evidence only, no production lookahead limiter. |
-| P03-T04 | Source implemented; CI pending | Opt-in configuration preview, validated studio controls and blocked live commands until a program source is ready. Actual live meters/remote playback not available. |
+| P03-T04 | Source checks passed; injection pending | Opt-in configuration preview, validated studio controls and blocked live commands until a program source is ready. Actual live meters/remote playback not available. |
 
 P03 documents the critical P01-T03 integration gate; P02 room currently sends mic only. No protected music fetched, no music played through the phone speaker as a workaround. Source-level capability inspection of the already-resolved WebRTC package added to CI. No app packages.
+
+P03 PR #3 merged at `a70a5b77a9d22b38d737eebe071bcf4861767633`. CI run 52119754124 passed: Flutter analyzer no issues, 18 Dart tests passed, original mixer and studio DSP/PCM16 bridge tests passed. Resolved crypto 3.0.8. The installed flutter_webrtc 1.8.0 Android source inventory reveals `FlutterWebRTCPlugin.getAudioProcessingController()`, `MethodCallHandlerImpl.setAudioProcessingFactory(...)` usage and `AudioProcessingAdapter.ExternalAudioFrameProcessing` registration/callback symbols. This is a promising native processing candidate, not proof of capture direction, buffer layout, or successful outbound injection. Next resolve the specific capture-processing route and frame format, then integrate the tested DSP; actual device verification requires owner-authorized runner. P04 domain cue work can proceed independently without claiming P01-T03 complete.
