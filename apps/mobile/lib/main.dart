@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'domain.dart';
 import 'dev/lan_spike_screen.dart';
+import 'dev/room_session_screen.dart';
 
 void main() => runApp(const TourExperienceStudio());
 
@@ -20,9 +21,11 @@ class TourExperienceStudio extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: const bool.fromEnvironment('TES_ENABLE_LAN_SPIKE')
-          ? const LanSpikeScreen()
-          : const FoundationScreen(),
+      home: const bool.fromEnvironment('TES_ENABLE_LAN_ROOM')
+          ? const RoomSessionScreen()
+          : const bool.fromEnvironment('TES_ENABLE_LAN_SPIKE')
+              ? const LanSpikeScreen()
+              : const FoundationScreen(),
     );
   }
 }

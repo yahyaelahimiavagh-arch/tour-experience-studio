@@ -23,3 +23,14 @@ When new work is completed, append task ID, changed paths, commit SHA, actual ch
 | P01-T04 | Awaiting device evidence | No measured phone latency, capacity, battery, thermal or audio-route claim. See feasibility test sequence. |
 
 P00 CI follow-up: SDK 3.50.4 previously resolved dependencies; analyzer failed on the framework's Material import deprecation. Pin tested SDK and apply narrowly scoped compatibility annotation. P01 PR #1 CI run 52115962486 passed: Flutter analyzer no issues, all 8 Dart tests passed, C++ mixer tests passed. Flutter 3.50.4 resolved flutter_webrtc 1.8.0; pin that exact verified candidate. No distributable app artifacts. Physical gate remains open.
+
+## P02 — local audio room source implementation
+
+| Task | Status | Actual evidence / remaining verification |
+|---|---|---|
+| P02-T01 | Source implemented; CI/device pending | Room creation, separate guest memberships, QR invitation display, paste-to-join and explicit leave. Native camera scanning/deep links deferred. |
+| P02-T02 | Source implemented; device pending | One mic source per room, peer per guest, guide/guest mute and connection state. Audible playback and capacity unverified on devices. |
+| P02-T03 | Source implemented; CI/device pending | Ephemeral invitation/member tokens, authority checks, guest-only join, rejected duplicate answers, send-only host and receive-only-answer policy. Trusted LAN only; no production secure signaling claim. |
+| P02-T04 | Partial | Heartbeat/lease expiry, end/revoke, explicit reconnect as a new membership. Platform interruption, background behavior and measured recovery pending. |
+
+P02 is available only via the development flag. The five-slot software cap is a deliberately conservative test setting, not proven hardware capacity. P01 audio-mix injection and physical gates remain open. No APK/AAB/IPA. See docs/architecture/p02-audio-room.md.

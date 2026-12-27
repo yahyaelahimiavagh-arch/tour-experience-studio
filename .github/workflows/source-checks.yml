@@ -1,6 +1,7 @@
 name: Source checks
 on:
   push:
+    branches: ['main']
     paths:
       - 'apps/mobile/**'
       - '.github/workflows/source-checks.yml'
