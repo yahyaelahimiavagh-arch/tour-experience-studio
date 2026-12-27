@@ -9,8 +9,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  # Feasibility candidate; pin the resolved compatible version after SDK validation.
-  flutter_webrtc: ">=0.12.0 <2.0.0"
+  # Resolved and source-checked with Flutter 3.50.4 in P01.
+  flutter_webrtc: 1.8.0
 
 dev_dependencies:
   flutter_test:
