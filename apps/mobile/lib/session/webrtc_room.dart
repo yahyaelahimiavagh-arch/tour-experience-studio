@@ -4,6 +4,11 @@ import 'dart:io';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../domain.dart';
+import '../routes/route_manifest.dart';
+import '../studio/audio_assets.dart';
+import '../tour/live_route.dart';
+import '../tour/live_tour_controller.dart';
+import '../tour/tour_program_port.dart';
 import '../pilot/listener_gate.dart';
 import '../pilot/audio_diagnostics.dart';
 import '../pilot/webrtc_diagnostics.dart';
@@ -144,7 +149,7 @@ class WebRtcRoomHostMedia implements RoomHostMedia {
 }
 
 class LanRoomHost {
-  LanRoomHost._(this.server, this.media, this.visualMedia) {
+  LanRoomHost._(this.server, this.media, this.visualMedia, this.tour) {
     if (visualMedia != null) {
       _monitor = Timer.periodic(const Duration(seconds: 4), (_) => unawaited(_monitorVoice()));
     }
@@ -167,6 +172,7 @@ class LanRoomHost {
   final LanRoomServer server;
   final WebRtcRoomHostMedia media;
   final WebRtcVisualHostMedia? visualMedia;
+  final LiveTourController? tour;
   VisualRoom? get visual => server.visual;
   CoordinationRoom? get coordination => server.coordination;
   String issueCameraInvitation() => server.issueCameraInvitation();
@@ -177,10 +183,14 @@ class LanRoomHost {
     int capacity = 5,
     bool enableVisual = false,
     bool enableCoordination = false,
+    RouteManifest? route,
+    AuthorizedAudioStore? routeAudio,
     bool Function()? stillAllowed,
   }) async {
     if (!isLanIpv4(address)) throw const FormatException('Private IPv4 required');
     if (stillAllowed?.call() == false) throw StateError('Start cancelled');
+    if ((route == null) != (routeAudio == null)) throw ArgumentError('Route and audio library must be paired');
+    final publisher = route == null ? null : LiveRoutePublisher(route);
     final authority = RoomAuthority(capacity: capacity);
     final media = await WebRtcRoomHostMedia.capture();
     final visualMedia = enableVisual ? WebRtcVisualHostMedia() : null;
@@ -188,14 +198,22 @@ class LanRoomHost {
       if (stillAllowed?.call() == false) throw StateError('Start cancelled');
       final server = await LanRoomServer.start(
         address: address, authority: authority, media: media, onChange: onChange,
-        visualMedia: visualMedia, enableCoordination: enableCoordination,
+        visualMedia: visualMedia, enableCoordination: enableCoordination, liveRoute: publisher,
       );
       if (stillAllowed?.call() == false) {
         media.mute(true);
         await server.close();
         throw StateError('Start cancelled');
       }
-      return LanRoomHost._(server, media, visualMedia);
+      // This actual WebRTC host remains mic-only until a verified native
+      // outgoing program source is bound to its room. No fake ready port.
+      final tour = publisher == null ? null : LiveTourController(publisher: publisher,
+        audio: routeAudio!, locationPort: const GeolocatorPort(), clock: MonotonicSessionClock(),
+        program: const UnboundTourProgramPort(), onChange: onChange, failClosed: () {
+          media.mute(true);
+          if (authority.status == SessionStatus.active) authority.setMuted(true);
+        });
+      return LanRoomHost._(server, media, visualMedia, tour);
     } on Object {
       try { await visualMedia?.close(); } finally { await media.close(); }
       rethrow;
@@ -217,7 +235,8 @@ class LanRoomHost {
     _monitor?.cancel();
     // Disable the microphone before waiting for HTTP/peer disposal.
     media.mute(true);
-    await server.close();
+    final tourClose = tour?.close();
+    try { await server.close(); } finally { await tourClose; }
   }
 }
 
@@ -243,6 +262,8 @@ class LanRoomGuest {
   bool _statusUnavailable = false;
   ConnectionStatus _connection = ConnectionStatus.connecting;
   RoomRemoteStatus? _remote;
+  LiveRouteSnapshot? _liveRoute;
+  LiveRouteSnapshot? get liveRoute => _liveRoute;
   GuestVideoReceiver? _video;
   GuestLocationShare? _locationShare;
   GuestLocationShare? get locationShare => _locationShare;
@@ -251,6 +272,7 @@ class LanRoomGuest {
   void coordinationForeground(bool value) {
     if (_foreground != value) {
       _authorityEpoch++;
+      _liveRoute = null;
       _listener.statusLost();
     }
     _foreground = value;
@@ -348,6 +370,7 @@ class LanRoomGuest {
         final connection = rtcStatus(state);
         if (guest._connection != connection) {
           guest._authorityEpoch++;
+          guest._liveRoute = null;
           guest._listener.connection(connection);
         }
         guest._connection = connection;
@@ -407,6 +430,8 @@ class LanRoomGuest {
         _syncListening();
         final previousEpoch = _remote?.videoEpoch;
         _remote = status;
+        _liveRoute = _foreground && _connection == ConnectionStatus.connected &&
+            status.answered && status.connection == ConnectionStatus.connected ? status.liveRoute : null;
         _statusUnavailable = false;
         _locationShare?.reconcile(status.connection == ConnectionStatus.connected ? status.coordination : null);
         if (!status.stillSelected || previousEpoch != status.videoEpoch ||
@@ -427,6 +452,7 @@ class LanRoomGuest {
         }
         _statusUnavailable = true;
         _remote = null;
+        _liveRoute = null;
         _locationShare?.reconcile(null);
         clearStill();
         unawaited(stopVideo());
@@ -480,6 +506,7 @@ class LanRoomGuest {
     _listener.close();
     _syncListening();
     _remote = null;
+    _liveRoute = null;
     _onChange();
     _heartbeat?.cancel();
     clearStill();

@@ -5,12 +5,13 @@ import 'route_view.dart';
 import 'scene_engine.dart';
 
 class RouteSchematic extends StatelessWidget {
-  const RouteSchematic({super.key, required this.route, required this.onSelect,
-    this.latest, this.selectedSceneId});
+  const RouteSchematic({super.key, required this.route, this.onSelect,
+    this.latest, this.selectedSceneId, this.showRings = true});
   final RouteView route;
   final SceneFix? latest;
   final String? selectedSceneId;
-  final ValueChanged<String> onSelect;
+  final ValueChanged<String>? onSelect;
+  final bool showRings;
 
   @override
   Widget build(BuildContext context) {
@@ -31,21 +32,21 @@ class RouteSchematic extends StatelessWidget {
               return Stack(children: [
                 Positioned.fill(child: CustomPaint(painter: _RoutePainter(
                   route: route, geometry: geometry, scheme: scheme,
-                  director: directorPoint, accuracy: latest?.accuracyMeters,
+                  director: directorPoint, accuracy: latest?.accuracyMeters, showRings: showRings,
                 ))),
                 for (var i = 0; i < route.stops.length; i++)
                   Positioned(
                     left: geometry.point(projection.points[i]).dx - 22,
                     top: geometry.point(projection.points[i]).dy - 22,
                     width: 44, height: 44,
-                    child: Semantics(button: true, label: route.stops[i].title,
+                    child: Semantics(button: onSelect != null, label: route.stops[i].title,
                       child: Material(
                         color: selectedSceneId == route.stops[i].scene.id
                             ? scheme.primary : scheme.surface,
                         shape: CircleBorder(side: BorderSide(color: scheme.primary, width: 2)),
                         child: InkWell(key: ValueKey('route-pin-${route.stops[i].scene.id}'),
                           customBorder: const CircleBorder(),
-                          onTap: () => onSelect(route.stops[i].scene.id),
+                          onTap: onSelect == null ? null : () => onSelect!(route.stops[i].scene.id),
                           child: Center(child: Text('${i + 1}', style: TextStyle(
                             fontWeight: FontWeight.bold,
                             color: selectedSceneId == route.stops[i].scene.id
@@ -86,12 +87,13 @@ class _Geometry {
 
 class _RoutePainter extends CustomPainter {
   const _RoutePainter({required this.route, required this.geometry,
-    required this.scheme, required this.director, required this.accuracy});
+    required this.scheme, required this.director, required this.accuracy, required this.showRings});
   final RouteView route;
   final _Geometry geometry;
   final ColorScheme scheme;
   final math.Point<double>? director;
   final double? accuracy;
+  final bool showRings;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -108,7 +110,7 @@ class _RoutePainter extends CustomPainter {
     for (var i = 1; i < points.length; i++) {
       canvas.drawLine(geometry.point(points[i - 1]), geometry.point(points[i]), line);
     }
-    for (var i = 0; i < points.length; i++) {
+    if (showRings) for (var i = 0; i < points.length; i++) {
       final scene = route.stops[i].scene;
       final center = geometry.point(points[i]);
       canvas.drawCircle(center, scene.enterRadiusMeters * geometry.scale,

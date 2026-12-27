@@ -29,9 +29,9 @@ class _PilotWorkspaceScreenState extends State<PilotWorkspaceScreen> {
     appBar: AppBar(title: const Text('Tour pilot workspace')),
     body: SafeArea(child: ListView(padding: const EdgeInsets.all(20), children: [
       Text('Controlled field trial', style: Theme.of(context).textTheme.headlineSmall),
-      const Text('Independent development tools, not an integrated studio. Use only authorized test phones on a trusted network. No release approval or automatic test results.'),
+      const Text('Local integrated route and room controls plus independent online/configuration tools. Native outgoing soundtrack and device proof still unavailable. Use only authorized test phones on a trusted network.'),
       const SizedBox(height: 16),
-      FilledButton(onPressed: () => _open(const RoomSessionScreen(enableVisual: true, enableCoordination: true)),
+      FilledButton(onPressed: () => _open(const RoomSessionScreen(enableVisual: true, enableCoordination: true, enableTour: true)),
         child: const Text('Local voice, visual & group room')),
       OutlinedButton(onPressed: () => _open(const OnlineRoomScreen()),
         child: const Text('Separate online voice trial')),
