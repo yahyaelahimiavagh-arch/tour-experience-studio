@@ -49,3 +49,15 @@ P02 PR #2 merged at `6aee28a82b6ebb162d383b9445e05f907c04daea`. CI run 521182596
 P03 documents the critical P01-T03 integration gate; P02 room currently sends mic only. No protected music fetched, no music played through the phone speaker as a workaround. Source-level capability inspection of the already-resolved WebRTC package added to CI. No app packages.
 
 P03 PR #3 merged at `a70a5b77a9d22b38d737eebe071bcf4861767633`. CI run 52119754124 passed: Flutter analyzer no issues, 18 Dart tests passed, original mixer and studio DSP/PCM16 bridge tests passed. Resolved crypto 3.0.8. The installed flutter_webrtc 1.8.0 Android source inventory reveals `FlutterWebRTCPlugin.getAudioProcessingController()`, `MethodCallHandlerImpl.setAudioProcessingFactory(...)` usage and `AudioProcessingAdapter.ExternalAudioFrameProcessing` registration/callback symbols. This is a promising native processing candidate, not proof of capture direction, buffer layout, or successful outbound injection. Next resolve the specific capture-processing route and frame format, then integrate the tested DSP; actual device verification requires owner-authorized runner. P04 domain cue work can proceed independently without claiming P01-T03 complete.
+
+## P03 capture follow-up and P04 — scene rules
+
+| Task | Status | Evidence / remaining verification |
+|---|---|---|
+| P01-T03 / P03-T02/T04 | Partial; capture candidate narrowed | Exact flutter_webrtc v1.8.0 capture-post-processing hook located. Read-only Android probe source added, no sample mutation. Exact SDK format/ownership, actual runner registration, JNI injection and remote program verification remain open. |
+| P04-T01 | Source implemented; checks pending | Deterministic engine with monotonic fixes, accuracy/dwell, exit hysteresis, cooldown, overlap priority, stale-prompt rejection and manual choice. Synthetic tests, no real GPS. |
+| P04-T02 | Pending | OS location adapter with permission/revoke and lifecycle. |
+| P04-T03 | Pending | Route visualization and offline map/list fallback. |
+| P04-T04 | Partial | Exact current-prompt approval/skip and immutable cue request; director session authority and real studio source integration pending. |
+
+No APK/AAB/IPA, paid dependency, media asset, device proof or live playback. Next: source checks, then GPS adapter and route visualization; retain the outbound mixer gate.
