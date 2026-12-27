@@ -42,6 +42,14 @@ Director controls the session, music and program; contributor can publish only a
 
 Work on source, static analysis and relevant automated tests without routine distributable builds. Do not package an APK/AAB/IPA, publish a preview, sign or distribute an app until explicitly requested. Essential real-device proofs remain gates; record unverified tasks honestly. Do not substitute synthetic tests for physical networking or audio measurements. The owner may authorize a narrowly scoped test runner when essential.
 
+### Token-efficient execution and owner verification
+
+- Implement the requested task directly using the connected GitHub integration and terminal. Keep context, tool calls, and reports focused; do not repeat work that the owner can perform.
+- When opening a pull request or starting an authorized test build, immediately return the direct PR or Actions link and any necessary manual instructions. Do not wait for, poll, or repeatedly check CI, PR checks, build results, or merge status.
+- The owner handles routine result inspection, downloads, installation, physical testing, and any manual GitHub actions. Investigate results only when the owner explicitly requests it or reports a failure.
+- Run only relevant, non-redundant local checks needed before submitting changes. Avoid unnecessary review cycles, confirmations, status messages, and speculative work.
+- This handoff policy does not waive acceptance gates or security/release restrictions. Record pending results as unverified; never claim a build, merge, or hardware test succeeded without evidence. Do not bypass required checks or branch protections.
+
 ### Definition of done
 
 Changed source is implemented, relevant checks are passed, documentation and acceptance evidence are updated, and critical regressions are not known. For device-dependent work, a physical test is required before that part is marked verified. Report blockers rather than silently claiming completion.
