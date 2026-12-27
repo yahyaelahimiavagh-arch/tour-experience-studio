@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'domain.dart';
 import 'dev/lan_spike_screen.dart';
 import 'dev/pilot_workspace_screen.dart';
+import 'dev/integrated_tour_screen.dart';
 import 'dev/room_session_screen.dart';
 import 'dev/online_room_screen.dart';
 import 'dev/studio_config_screen.dart';
@@ -27,7 +28,7 @@ class TourExperienceStudio extends StatelessWidget {
         useMaterial3: true,
       ),
       home: const bool.fromEnvironment('TES_ENABLE_INTEGRATED_TOUR')
-          ? const RoomSessionScreen(enableVisual: true, enableCoordination: true, enableTour: true)
+          ? const IntegratedTourScreen()
           : const bool.fromEnvironment('TES_ENABLE_PILOT')
           ? const PilotWorkspaceScreen()
           : const bool.fromEnvironment('TES_ENABLE_ONLINE_ROOM')

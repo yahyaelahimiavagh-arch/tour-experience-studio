@@ -3,6 +3,7 @@ import 'dart:convert';
 enum PilotCase {
   preflight, offlineVoice, muteAndRejoin, voiceAndVisual, consentAndRevoke,
   questionAndNotice, routeCue, onlineVoice, outgoingMix, backgroundStop,
+  permissionDenial, pcmTwoListeners, pcmRecovery, routeSharePrivacy, selectedStill, audioRouting,
 }
 enum PilotOutcome { untested, observedPass, observedIssue }
 
@@ -35,6 +36,12 @@ extension PilotCaseInfo on PilotCase {
     PilotCase.onlineVoice => 'Separate HTTPS voice mode on two networks',
     PilotCase.outgoingMix => 'Actual outgoing mic + authorized soundtrack and ducking',
     PilotCase.backgroundStop => 'Background/end closes microphone, camera and sharing',
+    PilotCase.permissionDenial => 'Permission denied, explicit retry and no unintended capture',
+    PilotCase.pcmTwoListeners => 'Android program mode with guide + two authorized listeners (three phones)',
+    PilotCase.pcmRecovery => 'Program stall, mute, disconnect and explicit fresh membership',
+    PilotCase.routeSharePrivacy => 'Share and withdraw itinerary/current stop; no live positions or asset references',
+    PilotCase.selectedStill => 'Approved image or assistant video; switch/revoke and voice priority',
+    PilotCase.audioRouting => 'Wired/Bluetooth output where available; verify actual audible program',
   };
 }
 

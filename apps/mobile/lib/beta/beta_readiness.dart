@@ -22,6 +22,16 @@ extension BetaBlockerDescription on BetaBlocker {
     BetaBlocker.privacyRightsAndStoreReview => 'Final privacy, media rights and store disclosures',
     BetaBlocker.ownerPackageAuthorization => 'Owner approval of the specific test package',
   };
+  String get remaining => switch (this) {
+    BetaBlocker.nativeProgramMix => 'Android typed PCM source candidate exists; actual audible program, iOS and WAN mix unverified',
+    BetaBlocker.integratedTourRuntime => 'Local roles and route/room controls connected in source; end-to-end field operation unverified',
+    BetaBlocker.androidIosRunner => 'Android source staging candidate; Android cross-build, plugin runtime and iOS runner unverified',
+    BetaBlocker.physicalMediaAndResourceTests => 'No measured latency, capacity, battery, memory or physical camera/audio proof',
+    BetaBlocker.productionNetworkSecurity => 'Trusted LAN trial only; production identity and signaling review pending',
+    BetaBlocker.localizationAccessibility => 'Coordination localization exists; full app and device accessibility pending',
+    BetaBlocker.privacyRightsAndStoreReview => 'Local controls exist; production rights, backup and store review pending',
+    BetaBlocker.ownerPackageAuthorization => 'No APK, AAB or IPA authorized',
+  };
 }
 
 /// Intentionally no mutable readiness toggles or environment overrides.

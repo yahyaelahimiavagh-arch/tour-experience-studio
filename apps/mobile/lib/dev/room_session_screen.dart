@@ -6,6 +6,7 @@ import 'package:file_selector/file_selector.dart';
 
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../domain.dart';
 import '../media/lan_signaling.dart';
 import '../program/pcm_wire.dart';
 import '../program/pcm_health.dart';
@@ -20,14 +21,18 @@ import 'coordination_panel.dart';
 import 'audio_diagnostics_panel.dart';
 import '../pilot/listener_gate.dart';
 import '../routes/route_manifest.dart';
+import '../routes/route_cue_preflight.dart';
 import '../routes/route_workspace.dart';
 import 'route_preparation_screen.dart';
 import 'live_tour_panel.dart';
 
 /// Explicit opt-in test UI. It is not a production authentication boundary.
 class RoomSessionScreen extends StatefulWidget {
-  const RoomSessionScreen({super.key, this.enableVisual = false, this.enableCoordination = false, this.enableTour = false});
+  const RoomSessionScreen({super.key, this.enableVisual = false, this.enableCoordination = false,
+    this.enableTour = false, this.role});
   final bool enableVisual, enableCoordination, enableTour;
+  // Null preserves the original combined developer harness.
+  final SessionRole? role;
   @override
   State<RoomSessionScreen> createState() => _RoomSessionScreenState();
 }
@@ -42,11 +47,18 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
   final _startGate = PilotStartGate();
   LanRoomHost? _host;
   RouteManifest? _selectedRoute;
+  RouteAudioPreflight? _routeCheck;
   RouteWorkspace? _workspace;
+  bool get _directorRole => widget.role == null || widget.role == SessionRole.director;
+  bool get _guestRole => widget.role == null || widget.role == SessionRole.guest;
+  bool get _assistantRole => widget.enableVisual &&
+    (widget.role == null || widget.role == SessionRole.contributor);
+  bool get _hasSession => _host != null || _guest != null || _assistant != null;
   LanRoomGuest? _guest;
   bool _busy = false;
   bool _pcmTrial = false;
-  bool get _pcmOption => widget.enableTour && Platform.isAndroid && const bool.fromEnvironment('TES_ENABLE_PCM_PROGRAM');
+  bool get _pcmOption => widget.enableTour && (_directorRole || _guestRole) &&
+    Platform.isAndroid && const bool.fromEnvironment('TES_ENABLE_PCM_PROGRAM');
   RoomAudioMode get _audioMode => _pcmOption && _pcmTrial ? RoomAudioMode.pcmProgram : RoomAudioMode.rtcAudio;
   String? _message;
   List<String> _interfaces = const [];
@@ -55,7 +67,8 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(_findInterfaces());
+    // Keep the role-specific pilot entry passive until the guide requests a scan.
+    if (widget.role == null && _directorRole) unawaited(_findInterfaces());
   }
 
   Future<void> _findInterfaces() async {
@@ -77,15 +90,15 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
   }
 
   Future<void> _prepareRoute() async {
-    if (_busy || _closing || !_foreground) return;
+    if (!_directorRole || _hasSession || _busy || _closing || !_foreground) return;
     // No live room exists while files are edited/withdrawn.
     await Navigator.of(context).push<void>(MaterialPageRoute<void>(
       builder: (_) => RoutePreparationScreen(workspace: _workspace)));
-    if (mounted) setState(() => _selectedRoute = null);
+    if (mounted) setState(() { _selectedRoute = null; _routeCheck = null; });
   }
 
   Future<void> _chooseRoute() async {
-    if (_busy || _closing || !_foreground) return;
+    if (!_directorRole || _hasSession || _busy || _closing || !_foreground) return;
     setState(() { _busy = true; _message = null; });
     try {
       final workspace = _workspace ?? await RouteWorkspace.open();
@@ -103,14 +116,17 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
             child: Text('${route.title} · v${route.version}'))],
       ));
       if (mounted && _foreground && route != null) {
-        setState(() { _workspace = workspace; _selectedRoute = route; });
+        final report = await inspectRouteAudio(route, workspace.audio,
+          stillAllowed: () => mounted && _foreground && !_disposed);
+        if (!mounted || !_foreground || _disposed) return;
+        setState(() { _workspace = workspace; _selectedRoute = route; _routeCheck = report; });
       }
     } catch (_) { if (mounted) setState(() => _message = 'Local route library unavailable.'); }
     finally { if (mounted && !_disposed) setState(() => _busy = false); }
   }
 
   Future<void> _start() async {
-    if (_busy || _closing || !_foreground) return;
+    if (!_directorRole || _hasSession || _busy || _closing || !_foreground) return;
     final address = InternetAddress.tryParse(_address.text.trim());
     if (address == null || !isLanIpv4(address)) {
       setState(() => _message = 'Select or enter the guide phone private IPv4 address.');
@@ -136,7 +152,8 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
   }
 
   Future<void> _join({bool reconnect = false}) async {
-    if (_busy || _closing || !_foreground) return;
+    if (!_guestRole || _host != null || _assistant != null || (!reconnect && _guest != null) ||
+        _busy || _closing || !_foreground) return;
     final generation = _startGate.begin();
     bool allowed() => mounted && !_disposed && _startGate.allows(generation);
     setState(() { _busy = true; _message = null; });
@@ -159,7 +176,7 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
   }
 
   Future<void> _requestCamera() async {
-    if (_busy || _closing || !_foreground) return;
+    if (!_assistantRole || _hasSession || _busy || _closing || !_foreground) return;
     final generation = _startGate.begin();
     bool allowed() => mounted && !_disposed && _startGate.allows(generation);
     setState(() { _busy = true; _message = null; });
@@ -271,8 +288,22 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
     final cameraStream = camera == null ? null : host?.visualMedia?.preview(camera.sourceId);
     final guestStream = guest?.videoStream;
     final assistantStream = assistant?.preview;
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.enableTour ? 'Live tour studio' : widget.enableVisual ? 'Visual tour studio' : 'Local tour room')),
+    final title = switch (widget.role) {
+      SessionRole.director => 'Guide studio',
+      SessionRole.guest => 'Listen to tour',
+      SessionRole.contributor => 'Assistant camera',
+      null => widget.enableTour ? 'Live tour studio' : widget.enableVisual ? 'Visual tour studio' : 'Local tour room',
+    };
+    return PopScope(
+      canPop: !_hasSession && !_busy && !_closing,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && mounted && !_disposed && (_hasSession || _busy || _closing)) {
+          setState(() => _message = _hasSession
+            ? 'End or leave the active session before returning.' : 'Wait for the current operation to end.');
+        }
+      },
+      child: Scaffold(
+      appBar: AppBar(title: Text(title)),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
@@ -287,19 +318,28 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
                 title: const Text('Experimental Android PCM program'),
                 subtitle: const Text('Separate encrypted data-only mode. Both phones must explicitly select it. No automatic fallback; device test required.'),
                 value: _pcmTrial, onChanged: _busy || _closing ? null : (value) => setState(() => _pcmTrial = value)),
-            if (widget.enableTour) ...[
+            if (widget.role != null && (_directorRole || _guestRole))
+              Text(_audioMode == RoomAudioMode.pcmProgram
+                ? 'Program mode · mic + approved WAV candidate · maximum two listeners'
+                : 'Voice mode · microphone only · no outgoing music'),
+            if (_directorRole && widget.enableTour) ...[
               Text('Director route', style: Theme.of(context).textTheme.titleLarge),
               Text(_selectedRoute == null ? 'No route selected · narration-only room'
                 : '${_selectedRoute!.title} · v${_selectedRoute!.version} · sharing off by default'),
+              if (_routeCheck != null && _selectedRoute != null && _routeCheck!.appliesTo(_selectedRoute!))
+                RoutePreflightPanel(report: _routeCheck!, programMode: _audioMode == RoomAudioMode.pcmProgram),
               OutlinedButton(onPressed: _busy || _closing ? null : _chooseRoute,
                 child: const Text('Choose saved route')),
               OutlinedButton(onPressed: _busy || _closing ? null : _prepareRoute,
                 child: const Text('Prepare or manage routes')),
               if (_selectedRoute != null) TextButton(onPressed: _busy ? null
-                : () => setState(() => _selectedRoute = null), child: const Text('Start without route')),
+                : () => setState(() { _selectedRoute = null; _routeCheck = null; }), child: const Text('Start without route')),
             ],
+            if (_directorRole) ...[
             TextField(controller: _address,
               decoration: const InputDecoration(labelText: 'Guide private IPv4')),
+            OutlinedButton(onPressed: _busy || _closing ? null : _findInterfaces,
+              child: const Text('Find local Wi-Fi address')),
             if (_interfaces.isNotEmpty)
               Wrap(spacing: 6, children: [
                 for (final address in _interfaces)
@@ -307,15 +347,19 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
                     _address.text = address;
                   }),
               ]),
-            FilledButton(onPressed: _busy ? null : _start,
-              child: const Text('Start guide microphone')),
-            const Divider(height: 32),
+            FilledButton(onPressed: _busy || _closing ? null : _start,
+              child: Text(_audioMode == RoomAudioMode.pcmProgram ? 'Start guide program' : 'Start guide microphone')),
+            ],
+            if (_guestRole) ...[
+            if (_directorRole) const Divider(height: 32),
             TextField(controller: _invitation,
               decoration: const InputDecoration(labelText: 'Paste room invitation')),
-            FilledButton(onPressed: _busy ? null : () => _join(),
+            FilledButton(onPressed: _busy || _closing ? null : () => _join(),
               child: const Text('Join as guest')),
-            if (widget.enableVisual) ...[
-              const Divider(height: 32),
+            ],
+            if (_assistantRole) ...[
+              if (_directorRole || _guestRole) const Divider(height: 32),
+              const Text('Use a separate assistant invitation from the guide. Camera requires approval and explicit preview/publish.'),
               TextField(controller: _assistantInvite,
                 decoration: const InputDecoration(labelText: 'Paste assistant invitation')),
               OutlinedButton(onPressed: _busy ? null : _requestCamera,
@@ -329,6 +373,8 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
               child: QrImageView(data: host.invitation, size: 190.0))),
             const Text('Share the invitation only with intended guests. Camera scanning is not enabled yet.'),
             SelectableText(host.invitation),
+            Text(host.audioMode == RoomAudioMode.pcmProgram
+              ? 'Guests must select experimental PCM before joining.' : 'Guests must use microphone-only voice mode.'),
             Text('Members: ${host.guests.length} / ${host.server.authority.capacity}'),
             for (final member in host.guests)
               ListTile(contentPadding: EdgeInsets.zero,
@@ -449,10 +495,27 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
           if (_busy || _closing) const LinearProgressIndicator(),
         ],
       ),
-    );
+    ));
   }
 }
 
+class RoutePreflightPanel extends StatelessWidget {
+  const RoutePreflightPanel({super.key, required this.report, required this.programMode});
+  final RouteAudioPreflight report;
+  final bool programMode;
+  @override
+  Widget build(BuildContext context) => Card(child: Padding(
+    padding: const EdgeInsets.all(12),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('Route check · revision ${report.routeVersion}'),
+      Text('${report.narrationStops} narration stops · ${report.verifiedStops} / ${report.configuredStops} soundtrack references verified locally'),
+      if (report.unavailableStops > 0)
+        Text('${report.unavailableStops} soundtrack references unavailable. Narration remains available.'),
+      Text(programMode
+        ? 'Soundtrack approval rechecks exact rights and content before output.'
+        : 'Microphone-only mode cannot send soundtrack audio.'),
+    ])));
+}
 
 /// Local packet/queue evidence only. No microphone, identifiers, clipboard,
 /// persistent diagnostics or remote telemetry.

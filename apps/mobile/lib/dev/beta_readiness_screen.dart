@@ -17,7 +17,7 @@ class BetaReadinessScreen extends StatelessWidget {
         const SizedBox(height: 12),
         for (final blocker in readiness.blockers)
           ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.lock_outline),
-            title: Text(blocker.label), subtitle: const Text('Not verified / approved')),
+            title: Text(blocker.label), subtitle: Text(blocker.remaining)),
         const Divider(),
         Text('Privacy controls', style: Theme.of(context).textTheme.titleMedium),
         const Text('End the active room to stop capture and sharing. Remove local route versions or audio copies from Route preparation. No recording, analytics upload or automatic support upload is implemented in this source trial. Device-level backup and production security are not verified.'),

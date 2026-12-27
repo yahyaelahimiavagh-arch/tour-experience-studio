@@ -11,6 +11,7 @@ on:
       - 'scripts/test-capture-probe.py'
       - 'scripts/test-program-jni.sh'
       - 'scripts/check-program-android-source.sh'
+      - 'scripts/check-android-pilot-runner.py'
       - 'tests/native/**'
       - 'scripts/test-native-mixer.sh'
       - 'scripts/inspect-webrtc-audio.py'
@@ -26,6 +27,7 @@ on:
       - 'scripts/test-capture-probe.py'
       - 'scripts/test-program-jni.sh'
       - 'scripts/check-program-android-source.sh'
+      - 'scripts/check-android-pilot-runner.py'
       - 'tests/native/**'
       - 'scripts/test-native-mixer.sh'
       - 'scripts/inspect-webrtc-audio.py'
@@ -61,6 +63,8 @@ jobs:
         run: flutter analyze
       - name: Test
         run: flutter test
+      - name: Stage and check disposable Android pilot runner source (no build)
+        run: python3 ../../scripts/check-android-pilot-runner.py
   native-mixer:
     runs-on: ubuntu-latest
     timeout-minutes: 5
