@@ -41,3 +41,7 @@ The working project name does not imply final branding. A license and distributi
 ## P01 feasibility work
 
 See [the local media feasibility notes](docs/architecture/p01-feasibility.md). The optional source-only test harness is disabled by default, and its LAN/audio behavior remains unverified on devices. Native DSP unit tests: `sh scripts/test-native-mixer.sh`. The mixer is not yet integrated into the outbound WebRTC source.
+
+## P02 local audio room
+
+The next development-only source mode is documented in [P02 audio room](docs/architecture/p02-audio-room.md). It exposes a private room QR/paste invitation, anonymous guest membership, mute, status and explicit rejoin with a configurable five-slot test cap. Camera scanning and physical media/network proofs are still pending.
