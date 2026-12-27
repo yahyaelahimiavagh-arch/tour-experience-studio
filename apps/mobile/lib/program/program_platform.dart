@@ -6,6 +6,7 @@ import '../studio/pcm_deck_reader.dart';
 import '../studio/studio_controller.dart';
 import '../tour/tour_program_port.dart';
 import 'pcm_wire.dart';
+import 'pcm_health.dart';
 
 /// Explicit native source and sink; no microphone permission at construction.
 /// Method names match the Android local source plugin. Other platforms and
@@ -129,8 +130,9 @@ class NativePcmProgram implements TourProgramPort {
   bool _musicFaulted = false;
   bool _started = false, _closed = false, _pumping = false, _failed = false;
   bool get _captureHealthy => _started && !_closed && !_failed && _clock.elapsedMilliseconds - _lastFrame < 1000;
+  bool get captureReady => _captureHealthy;
   @override
-  bool get sourceReady => _captureHealthy && !_musicFaulted;
+  bool get sourceReady => captureReady && !_musicFaulted;
 
   Future<void> start() async {
     if (_closed || _started || _capture != null) throw StateError('Program source unavailable');
@@ -245,44 +247,114 @@ class NativePcmProgram implements TourProgramPort {
 /// Sink permission generation: no queued network audio until authenticated
 /// foreground listening; drop on busy, stale, duplicate or out-of-order data.
 class NativePcmListener {
-  NativePcmListener(this.platform, {required this.onFailure});
+  NativePcmListener(this.platform, {required this.onFailure,
+    this.onHealth, this.onStall, int Function()? elapsedMs}) :
+      _now = elapsedMs ?? pcmMonotonicClock();
   final ProgramPlatform platform;
   final void Function() onFailure;
+  final void Function(PcmReceiveSnapshot)? onHealth;
+  final void Function()? onStall;
+  final int Function() _now;
   final PcmSequenceGate _sequences = PcmSequenceGate();
+  final PcmReceiveMeter _meter = PcmReceiveMeter();
+  Timer? _watch;
+  Future<void>? _closeFuture;
   int _generation = 0;
   bool _started = false, _closed = false, _allowed = false, _ready = false, _busy = false;
+  bool _stallReported = false;
+  PcmReceiveSnapshot _health = const PcmReceiveSnapshot(PcmFlow.paused);
+  PcmReceiveSnapshot get health => _health;
+
+  void _publish(PcmReceiveSnapshot value) {
+    _health = value;
+    onHealth?.call(value);
+  }
+
   Future<void> start() async {
+    if (_started || _closed) throw StateError('Listener unavailable');
     try {
-      await platform.startPlayback();
+      await platform.startPlayback().timeout(const Duration(seconds: 5));
       if (_closed) { await platform.stopPlayback(); throw StateError('Listener closed'); }
       _started = true;
+      _watch = Timer.periodic(const Duration(seconds: 1), (_) => checkProgress());
     } catch (_) { await close(); rethrow; }
   }
+
   void setAllowed(bool value) {
     if (!_started || _closed || _allowed == value) return;
     _allowed = value;
     _ready = false;
     final generation = ++_generation;
+    _stallReported = false;
+    if (value) { _meter.activate(_now()); }
+    else { _meter.deactivate(); }
+    _publish(PcmReceiveSnapshot(value ? PcmFlow.waiting : PcmFlow.paused));
     unawaited(() async {
       try {
-        await platform.enablePlayback(generation, value);
+        await platform.enablePlayback(generation, value).timeout(const Duration(seconds: 2));
         if (!_closed && generation == _generation && value) _ready = true;
-      } catch (_) { if (!_closed && generation == _generation) onFailure(); }
+      } catch (_) { if (!_closed && generation == _generation) fail(PcmFailure.nativeSink); }
     }());
   }
+
   void receive(PcmPacket packet) {
-    if (_closed || !_sequences.accept(packet.sequence) || !_ready || !_allowed || _busy) return;
+    if (_closed) return;
+    if (!_sequences.accept(packet.sequence)) { if (_allowed) _meter.late(); return; }
+    if (!_allowed) return;
+    _meter.packet(packet.sequence);
+    if (!_ready || _busy) { _meter.drop(); return; }
     _busy = true;
     final generation = _generation;
     unawaited(() async {
-      try { await platform.play(generation, packet.pcm); }
-      catch (_) { if (!_closed && generation == _generation) onFailure(); }
-      finally { _busy = false; }
+      try {
+        final accepted = await platform.play(generation, packet.pcm).timeout(const Duration(milliseconds: 500));
+        if (!_closed && generation == _generation && _allowed) {
+          if (accepted) { _meter.queued(_now()); }
+          else { _meter.drop(); }
+        }
+      } catch (_) {
+        if (!_closed && generation == _generation) fail(PcmFailure.nativeSink);
+      } finally { _busy = false; }
     }());
   }
-  Future<void> close() async {
+
+  /// Monotonic local queue-admission watchdog, also exercised with a fake clock.
+  /// Never refresh or close due solely to intentionally paused/muted playback.
+  void checkProgress() {
+    if (_closed || !_allowed) return;
+    final health = _meter.sample(_now());
+    _publish(health);
+    if (_closed || !_allowed) return;
+    if (health.noQueueMs >= pcmNoProgressMs) { fail(PcmFailure.noProgress); return; }
+    if (health.flow == PcmFlow.stalled) {
+      if (!_stallReported) { _stallReported = true; onStall?.call(); }
+    } else { _stallReported = false; }
+  }
+
+  void fail(PcmFailure reason) {
     if (_closed) return;
-    _closed = true; _ready = _allowed = false; ++_generation;
-    try { await platform.stopPlayback(); } catch (_) {}
+    _publish(PcmReceiveSnapshot(PcmFlow.failed, failure: reason));
+    unawaited(close());
+    onFailure();
+  }
+
+  // All concurrent close callers await the original native stop attempt.
+  Future<void> close() {
+    final existing = _closeFuture;
+    if (existing != null) return existing;
+    final done = Completer<void>();
+    _closeFuture = done.future;
+    _closed = true;
+    _ready = _allowed = false;
+    ++_generation;
+    _watch?.cancel();
+    _meter.deactivate();
+    if (_health.flow != PcmFlow.failed) _publish(const PcmReceiveSnapshot(PcmFlow.paused));
+    unawaited(() async {
+      try { await platform.stopPlayback().timeout(const Duration(seconds: 3)); }
+      catch (_) { /* Native idle/lifecycle still independently protects restart. */ }
+      finally { done.complete(); }
+    }());
+    return done.future;
   }
 }

@@ -10,6 +10,7 @@ import '../tour/live_route.dart';
 import '../tour/live_tour_controller.dart';
 import '../tour/tour_program_port.dart';
 import '../program/pcm_wire.dart';
+import '../program/pcm_health.dart';
 import '../program/program_platform.dart';
 import '../program/room_program_media.dart';
 import '../pilot/listener_gate.dart';
@@ -203,7 +204,7 @@ class LanRoomHost {
     final publisher = route == null ? null : LiveRoutePublisher(route);
     final authority = RoomAuthority(capacity: audioMode == RoomAudioMode.pcmProgram && capacity > 2 ? 2 : capacity);
     final TourRoomMedia media = audioMode == RoomAudioMode.pcmProgram
-        ? await PcmRoomHostMedia.capture(canSend: authority.canStream, onFailure: () {
+        ? await PcmRoomHostMedia.capture(canSend: authority.canStream, onChange: onChange, onFailure: () {
             if (authority.status == SessionStatus.active) authority.setMuted(true);
             onChange();
           })
@@ -238,8 +239,17 @@ class LanRoomHost {
   String get invitation => server.invite.toString();
   List<GuestView> get guests => server.authority.guests;
   bool get muted => server.authority.muted;
+  bool get programFailed {
+    final current = media;
+    return current is PcmRoomHostMedia && current.failed;
+  }
+  PcmSendSnapshot? programSend(String memberId) {
+    final current = media;
+    return current is PcmRoomHostMedia ? current.sendSnapshot(memberId) : null;
+  }
 
   void setMuted(bool muted) {
+    if (_closed || (!muted && programFailed)) return;
     server.authority.setMuted(muted);
     media.mute(muted);
   }
@@ -264,6 +274,13 @@ class LanRoomGuest {
   final RoomAudioMode audioMode;
   NativePcmListener? _pcm;
   RTCDataChannel? _pcmChannel;
+  Timer? _pcmConnectionWatch, _pcmStatusWatch;
+  Future<void>? _closeFuture;
+  PcmReceiveSnapshot? get programHealth => _pcm?.health;
+  PcmFailure? _programFailure;
+  PcmFailure? get programFailure => _programFailure ?? programHealth?.failure;
+  bool get _programAllowsVisual => audioMode != RoomAudioMode.pcmProgram ||
+      programHealth?.flow == PcmFlow.flowing;
   ConnectionStatus _rtcConnection = ConnectionStatus.connecting;
   final void Function() _onChange;
   final List<MediaStreamTrack> _remoteTracks = [];
@@ -280,6 +297,35 @@ class LanRoomGuest {
     _pcm?.setAllowed(_listener.listening);
   }
 
+  void _programHealthChanged(PcmReceiveSnapshot health) {
+    if (_closed) return;
+    if (health.flow != PcmFlow.flowing) {
+      if (_still != null || _stillLoading) clearStill();
+      if (_video != null) unawaited(stopVideo());
+    }
+    _onChange();
+  }
+
+  void _endProgram(PcmFailure failure) {
+    if (_closed) return;
+    _programFailure = failure;
+    unawaited(close());
+  }
+
+  void _watchProgramConnection() {
+    if (_closed || audioMode != RoomAudioMode.pcmProgram || !_listener.answerAccepted) return;
+    if (_connection == ConnectionStatus.connected) {
+      _pcmConnectionWatch?.cancel();
+      _pcmConnectionWatch = null;
+    } else if (_connection == ConnectionStatus.failed || _connection == ConnectionStatus.disconnected) {
+      _endProgram(PcmFailure.connectionEnded);
+    } else {
+      _pcmConnectionWatch ??= Timer(const Duration(milliseconds: pcmConnectTimeoutMs), () {
+        if (!_closed && _connection != ConnectionStatus.connected) _endProgram(PcmFailure.connectionTimeout);
+      });
+    }
+  }
+
   void _updateConnection() {
     if (_closed) return;
     final state = audioMode == RoomAudioMode.pcmProgram &&
@@ -292,6 +338,8 @@ class LanRoomGuest {
       _listener.connection(state);
     }
     _connection = state;
+    _watchProgramConnection();
+    if (_closed) return;
     _syncListening();
     if (state != ConnectionStatus.connected) {
       clearStill();
@@ -355,8 +403,8 @@ class LanRoomGuest {
   bool _stillLoading = false;
   ApprovedStill? get still => _still;
   bool get stillLoading => _stillLoading;
-  bool get stillAllowed => !_closed && _foreground && _connection == ConnectionStatus.connected &&
-    (_remote?.stillSelected ?? false) && !_statusUnavailable;
+  bool get stillAllowed => !_closed && _foreground && _programAllowsVisual &&
+    _connection == ConnectionStatus.connected && (_remote?.stillSelected ?? false) && !_statusUnavailable;
   void clearStill() {
     _stillGeneration++;
     _still = null;
@@ -384,8 +432,8 @@ class LanRoomGuest {
   }
   bool get videoActive => _video != null && !_video!.closed;
   MediaStream? get videoStream => _video?.stream;
-  bool get videoAllowed => !_closed && _foreground && _connection == ConnectionStatus.connected &&
-      (_remote?.videoSelected ?? false) && !_statusUnavailable;
+  bool get videoAllowed => !_closed && _foreground && _programAllowsVisual &&
+      _connection == ConnectionStatus.connected && (_remote?.videoSelected ?? false) && !_statusUnavailable;
 
   ConnectionStatus get connection => _connection;
   RoomRemoteStatus? get remote => _remote;
@@ -412,7 +460,9 @@ class LanRoomGuest {
       if (audioMode == RoomAudioMode.pcmProgram) {
         requirePcmDataSdp(result.offer);
         final listener = guest._pcm = NativePcmListener(const ProgramPlatform(),
-          onFailure: () => unawaited(guest.close()));
+          onHealth: guest._programHealthChanged,
+          onStall: () => unawaited(guest.refresh()),
+          onFailure: () => guest._endProgram(guest.programHealth?.failure ?? PcmFailure.nativeSink));
         await listener.start();
         if (guest._closed || stillAllowed?.call() == false) throw StateError('Join cancelled');
         peer.onDataChannel = (channel) {
@@ -425,7 +475,7 @@ class LanRoomGuest {
           channel.onDataChannelState = (state) {
             if (state == RTCDataChannelState.RTCDataChannelClosed ||
                 state == RTCDataChannelState.RTCDataChannelClosing) {
-              unawaited(guest.close());
+              guest._endProgram(PcmFailure.connectionEnded);
             } else { guest._updateConnection(); }
           };
           channel.onMessage = (message) {
@@ -467,6 +517,8 @@ class LanRoomGuest {
       await client.answer(credentials, answer);
       if (guest._closed || stillAllowed?.call() == false) throw StateError('Join cancelled');
       guest._listener.answerAccepted = true;
+      guest._watchProgramConnection();
+      if (guest._closed) throw StateError('Program connection ended');
       guest._syncListening();
       guest._heartbeat = Timer.periodic(const Duration(seconds: 8), (_) {
         unawaited(guest.refresh());
@@ -491,6 +543,13 @@ class LanRoomGuest {
     try {
       final status = await _client.status(credentials);
       if (!_closed && epoch == _authorityEpoch) {
+        _pcmStatusWatch?.cancel();
+        _pcmStatusWatch = null;
+        if (audioMode == RoomAudioMode.pcmProgram && status.answered &&
+            (status.connection == ConnectionStatus.failed || status.connection == ConnectionStatus.disconnected)) {
+          _endProgram(PcmFailure.connectionEnded);
+          return;
+        }
         _listener.confirm(answered: status.answered, connection: status.connection, muted: status.hostMuted);
         _syncListening();
         final previousEpoch = _remote?.videoEpoch;
@@ -516,6 +575,11 @@ class LanRoomGuest {
           return;
         }
         _statusUnavailable = true;
+        if (audioMode == RoomAudioMode.pcmProgram) {
+          _pcmStatusWatch ??= Timer(const Duration(milliseconds: pcmConnectTimeoutMs), () {
+            if (!_closed && _statusUnavailable) _endProgram(PcmFailure.statusUnavailable);
+          });
+        }
         _remote = null;
         _liveRoute = null;
         _locationShare?.reconcile(null);
@@ -565,9 +629,24 @@ class LanRoomGuest {
 
   /// Rejoin is explicit: stop this peer and request a fresh membership,
   /// not an unverified promise of seamless or automatic continuation.
-  Future<void> close() async {
-    if (_closed) return;
+  Future<void> close() {
+    final existing = _closeFuture;
+    if (existing != null) return existing;
+    final done = Completer<void>();
+    _closeFuture = done.future;
+    unawaited(() async {
+      try { await _closeGuest(); } catch (_) { /* Session is locally terminal. */ }
+      finally { done.complete(); }
+    }());
+    return done.future;
+  }
+
+  Future<void> _closeGuest() async {
     _closed = true;
+    _pcmConnectionWatch?.cancel();
+    _pcmConnectionWatch = null;
+    _pcmStatusWatch?.cancel();
+    _pcmStatusWatch = null;
     _listener.close();
     _syncListening();
     _remote = null;
@@ -593,8 +672,8 @@ class LanRoomGuest {
       try {
         await _client.leave(credentials).timeout(const Duration(seconds: 3));
       } on Object { /* The short membership lease is the fallback. */ }
-      await videoClose;
-      await locationClose;
+      try { await videoClose; } catch (_) {}
+      try { await locationClose; } catch (_) {}
       _client.close();
     }
   }

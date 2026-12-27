@@ -8,6 +8,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../media/lan_signaling.dart';
 import '../program/pcm_wire.dart';
+import '../program/pcm_health.dart';
 import '../session/webrtc_room.dart';
 import '../visual/camera_contributor.dart';
 import '../visual/visual_room.dart';
@@ -332,8 +333,14 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
             for (final member in host.guests)
               ListTile(contentPadding: EdgeInsets.zero,
                 title: Text('Guest ${member.number}'),
-                subtitle: Text(member.connection.name)),
-            FilledButton(onPressed: _busy ? null : () {
+                subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(member.connection.name),
+                  if (host.programSend(member.id) case final sample?)
+                    Text('Local send (recent 4 s): ${sample.submitted} submitted · ${sample.dropped} dropped'),
+                ])),
+            if (host.programFailed)
+              const Text('Native source ended. End the room and start a new one explicitly.'),
+            FilledButton(onPressed: _busy || host.programFailed ? null : () {
               host.setMuted(!host.muted); _changed();
             }, child: Text(host.audioMode == RoomAudioMode.pcmProgram ? (host.muted ? 'Unmute program' : 'Mute all program audio') : (host.muted ? 'Unmute microphone' : 'Mute microphone'))),
           ],
@@ -406,6 +413,9 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
             Text(guest.closed ? 'Membership ended; reconnect explicitly.' : guest.listening ? 'Listening authorized — audible output unverified.' : guest.receivedTrack ? (guest.audioMode == RoomAudioMode.pcmProgram ? 'Program channel received; listening paused until authorized.' : 'Track received; listening paused until authorized.')
                 : (guest.audioMode == RoomAudioMode.pcmProgram ? 'Waiting for guide program channel.' : 'Waiting for guide audio track.')),
             if (guest.statusUnavailable) const Text('Room status unavailable. Rejoin if needed.'),
+            if (guest.audioMode == RoomAudioMode.pcmProgram && guest.programHealth != null)
+              ProgramFlowPanel(snapshot: guest.programHealth!, failure: guest.programFailure),
+
             if (guest.remote != null)
               Text(guest.audioMode == RoomAudioMode.pcmProgram ? (guest.remote!.hostMuted ? 'Program muted by guide' : 'PCM program authorized') : (guest.remote!.hostMuted ? 'Guide microphone muted' : 'Guide microphone enabled')),
             FilledButton(onPressed: _busy || guest.closed ? null : () => guest.setMuted(!guest.muted),
@@ -440,5 +450,42 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
         ],
       ),
     );
+  }
+}
+
+
+/// Local packet/queue evidence only. No microphone, identifiers, clipboard,
+/// persistent diagnostics or remote telemetry.
+class ProgramFlowPanel extends StatelessWidget {
+  const ProgramFlowPanel({super.key, required this.snapshot, this.failure});
+  final PcmReceiveSnapshot snapshot;
+  final PcmFailure? failure;
+  @override
+  Widget build(BuildContext context) {
+    final state = switch (snapshot.flow) {
+      PcmFlow.paused => 'Program paused',
+      PcmFlow.waiting => 'Waiting for queue admission',
+      PcmFlow.flowing => 'Program packets reaching local queue',
+      PcmFlow.degraded => 'Program flow degraded · optional visuals paused',
+      PcmFlow.stalled => 'Program stalled · checking room status',
+      PcmFlow.failed => 'Program ended',
+    };
+    final reason = switch (failure) {
+      PcmFailure.nativeSink => 'Native playback unavailable. Reconnect explicitly.',
+      PcmFailure.noProgress => 'No local queue progress. Reconnect explicitly.',
+      PcmFailure.connectionEnded => 'Connection ended. Reconnect explicitly.',
+      PcmFailure.connectionTimeout => 'Connection timed out. Reconnect explicitly.',
+      PcmFailure.statusUnavailable => 'Room status expired. Reconnect explicitly.',
+      null => null,
+    };
+    return Card(child: Padding(padding: const EdgeInsets.all(12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(reason ?? state, style: Theme.of(context).textTheme.titleMedium),
+        if (snapshot.intervalMs > 0 && failure == null) ...[
+          Text('Recent interval (${snapshot.intervalMs} ms): ${snapshot.received} received · ${snapshot.queued} queued'),
+          Text('Sequence gaps: ${snapshot.gaps} · late/duplicate: ${snapshot.late} · local drops: ${snapshot.localDrops}'),
+        ],
+        const Text('Queue admission is not audible playback. Gaps include sender skips. No end-to-end delay measurement.'),
+      ])));
   }
 }

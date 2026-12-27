@@ -7,6 +7,7 @@ import '../session/lan_room_protocol.dart';
 import '../tour/tour_program_port.dart';
 import '../visual/voice_priority.dart';
 import 'pcm_wire.dart';
+import 'pcm_health.dart';
 import 'program_platform.dart';
 
 abstract interface class TourRoomMedia implements RoomHostMedia {
@@ -22,79 +23,131 @@ class _ProgramPeer {
   RTCDataChannel? channel;
   ConnectionStatus rtc = ConnectionStatus.connecting;
   bool answered = false, busy = false, closed = false;
+  final meter = PcmSendMeter();
+  int epoch = 0;
+  ConnectionStatus? _reported;
+  void invalidate() { epoch++; meter.reset(); }
   bool get open => !closed && rtc == ConnectionStatus.connected &&
     channel?.state == RTCDataChannelState.RTCDataChannelOpen;
-  void report() => onConnection(open ? ConnectionStatus.connected
-    : rtc == ConnectionStatus.connected ? ConnectionStatus.connecting : rtc);
+  void report() {
+    final state = open ? ConnectionStatus.connected
+      : rtc == ConnectionStatus.connected ? ConnectionStatus.connecting : rtc;
+    if (state == _reported) return;
+    _reported = state;
+    invalidate();
+    onConnection(state);
+  }
 }
 
 /// Explicit Android typed PCM candidate, not an injected WebRTC audio track.
 /// Media travels over a data-only DTLS/SCTP peer. Guests publish no data.
 /// One pending send per guest; congestion drops frames, never buffers history.
 class PcmRoomHostMedia implements TourRoomMedia {
-  PcmRoomHostMedia._(this._canSend);
+  PcmRoomHostMedia._(this._canSend, this._onChange);
   final bool Function(String) _canSend;
+  final void Function() _onChange;
+  final _now = pcmMonotonicClock();
+  Timer? _monitor;
   final Map<String, _ProgramPeer> _peers = {};
   final Set<String> _pending = {};
   late final NativePcmProgram _source;
   bool _closed = false, _muted = false, _faulted = false;
   @override
   TourProgramPort get program => _source;
+  bool get failed => _faulted;
+  PcmSendSnapshot? sendSnapshot(String memberId) =>
+    _peers[memberId]?.meter.snapshot(_now());
 
   static Future<PcmRoomHostMedia> capture({required bool Function(String) canSend,
-      required void Function() onFailure}) async {
-    final media = PcmRoomHostMedia._(canSend);
+      required void Function() onFailure, required void Function() onChange}) async {
+    final media = PcmRoomHostMedia._(canSend, onChange);
     media._source = NativePcmProgram(const ProgramPlatform(), onFrame: media._frame,
       onFailure: () {
         media._faulted = true;
         media.mute(true);
-        for (final entry in media._peers.values.toList()) {
-          entry.onConnection(ConnectionStatus.failed);
+        for (final id in media._peers.keys.toList()) {
+          final entry = media._peers[id];
+          if (entry != null) {
+            entry.onConnection(ConnectionStatus.failed);
+            unawaited(media._retire(id, entry));
+          }
         }
         onFailure();
       });
-    try { await media._source.start(); return media; }
+    try {
+      await media._source.start();
+      media._monitor = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!media._closed && media._peers.isNotEmpty) media._onChange();
+      });
+      return media;
+    }
     catch (_) { await media.close(); rethrow; }
   }
+
+  bool _eligible(String id, _ProgramPeer member) => !_closed && !_muted &&
+    !_faulted && member.answered && member.open && _peers[id] == member && _canSend(id);
 
   void _frame(PcmPacket packet) {
     if (_closed || _faulted || _muted) return;
     final binary = packet.encode();
+    final now = _now();
     for (final entry in _peers.entries.toList()) {
       final member = entry.value;
-      if (!member.answered || !member.open || member.busy || !_canSend(entry.key)) continue;
+      if (!_eligible(entry.key, member)) continue;
+      member.meter.attempt(now);
+      if (member.busy) { member.meter.result(now, submitted: false); continue; }
       member.busy = true;
-      unawaited(_send(entry.key, member, binary));
+      unawaited(_send(entry.key, member, binary, member.epoch, now));
     }
   }
 
-  Future<void> _send(String id, _ProgramPeer member, Uint8List binary) async {
+  Future<void> _send(String id, _ProgramPeer member, Uint8List binary,
+      int epoch, int queuedAt) async {
+    bool submitted = false;
+    bool current() => member.epoch == epoch && _eligible(id, member);
     try {
       final channel = member.channel!;
-      // Query actual native backlog, not only a cached event counter.
       final buffered = await channel.getBufferedAmount().timeout(const Duration(milliseconds: 100));
-      if (_closed || _muted || _faulted || !member.open || !_canSend(id) ||
-          _peers[id] != member || buffered < 0 || buffered > 3 * pcmPacketBytes) return;
+      if (!current() || !pcmMaySubmit(queuedAt: queuedAt, now: _now(),
+          queuedBytes: buffered, packetBytes: binary.length)) return;
       await channel.send(RTCDataChannelMessage.fromBinary(binary)).timeout(const Duration(milliseconds: 150));
+      submitted = true;
     } catch (_) {
-      member.onConnection(ConnectionStatus.failed);
-      await remove(id);
-    } finally { member.busy = false; }
+      // A timed-out native operation may still complete. Retire this
+      // exact peer even on mute/reconnect; do not affect a replacement.
+      if (!_closed && _peers[id] == member) {
+        member.onConnection(ConnectionStatus.failed);
+        await _retire(id, member);
+      }
+    } finally {
+      if (current()) member.meter.result(_now(), submitted: submitted);
+      member.busy = false;
+    }
+  }
+
+  Future<void> _retire(String id, _ProgramPeer member) async {
+    if (_peers[id] != member) return;
+    try { await remove(id); } catch (_) { /* Already inaccessible for sends. */ }
   }
 
   @override
-  void mute(bool muted) { _muted = muted; }
+  void mute(bool muted) {
+    if (_muted == muted) return;
+    _muted = muted;
+    for (final member in _peers.values) { member.invalidate(); }
+  }
 
   @override
   Future<VoiceHealth> voiceHealth(String memberId) async {
-    // Audio RTP stats do not exist in data mode. Do not pretend healthy;
-    // the existing conservative visual budget will suspend if unmeasured.
-    return _peers[memberId]?.open == true ? VoiceHealth.unknown : VoiceHealth.severe;
+    final member = _peers[memberId];
+    if (member == null || !member.open) return VoiceHealth.severe;
+    if (_muted || _faulted) return VoiceHealth.unknown;
+    return member.meter.snapshot(_now()).health;
   }
 
   @override
   Future<String> offer(String memberId, void Function(ConnectionStatus) onConnection) async {
-    if (_closed || _faulted || !_source.sourceReady || _peers.containsKey(memberId) || !_pending.add(memberId)) {
+    if (_closed || _faulted || !_source.captureReady || _peers.containsKey(memberId) || !_pending.add(memberId)) {
       throw StateError('Program peer unavailable');
     }
     RTCPeerConnection? peer;
@@ -108,17 +161,20 @@ class PcmRoomHostMedia implements TourRoomMedia {
       peer.onConnectionState = (state) {
         if (_peers[memberId] != created || created.closed) return;
         created.rtc = rtcStatus(state);
-        created.report();
+        if (created.rtc == ConnectionStatus.failed || created.rtc == ConnectionStatus.disconnected) {
+          created.onConnection(ConnectionStatus.failed);
+          unawaited(_retire(memberId, created));
+        } else { created.report(); }
       };
       peer.onTrack = (event) {
         event.track.enabled = false;
         created.onConnection(ConnectionStatus.failed);
-        unawaited(remove(memberId));
+        unawaited(_retire(memberId, created));
       };
       peer.onDataChannel = (unexpected) {
         unawaited(unexpected.close());
         created.onConnection(ConnectionStatus.failed);
-        unawaited(remove(memberId));
+        unawaited(_retire(memberId, created));
       };
       final init = RTCDataChannelInit()..ordered = false..maxRetransmits = 0;
       final channel = await peer.createDataChannel(pcmChannelLabel, init);
@@ -132,12 +188,13 @@ class PcmRoomHostMedia implements TourRoomMedia {
         if (state == RTCDataChannelState.RTCDataChannelClosed ||
             state == RTCDataChannelState.RTCDataChannelClosing) {
           created.onConnection(ConnectionStatus.failed);
+          unawaited(_retire(memberId, created));
         } else { created.report(); }
       };
       channel.onMessage = (_) {
         // Receive-only guest: any application message revokes this data peer.
         created.onConnection(ConnectionStatus.failed);
-        unawaited(remove(memberId));
+        unawaited(_retire(memberId, created));
       };
       final offer = await localSdp(peer, await peer.createOffer(<String, dynamic>{}));
       requirePcmDataSdp(offer);
@@ -167,6 +224,7 @@ class PcmRoomHostMedia implements TourRoomMedia {
     final member = _peers.remove(memberId);
     if (member == null) return;
     member.closed = true;
+    member.invalidate();
     final channel = member.channel;
     member.peer.onDataChannel = null;
     try {
@@ -180,6 +238,7 @@ class PcmRoomHostMedia implements TourRoomMedia {
     if (_closed) return;
     _closed = true;
     _muted = true;
+    _monitor?.cancel();
     _pending.clear();
     final sourceClose = _source.close();
     try {

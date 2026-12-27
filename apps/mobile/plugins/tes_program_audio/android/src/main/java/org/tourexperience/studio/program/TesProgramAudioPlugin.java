@@ -362,6 +362,7 @@ public final class TesProgramAudioPlugin implements FlutterPlugin, ActivityAware
     @Override public void run() {
       try {
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
+        short[] samples = new short[SAMPLES];
         while (running) {
           // Poll outside the lock. A generation change must not play a prior frame.
           byte[] pcm;
@@ -371,8 +372,11 @@ public final class TesProgramAudioPlugin implements FlutterPlugin, ActivityAware
           if (pcm == null) continue;
           synchronized (lock) {
             if (!running || !enabled || epoch != generation) continue;
-            // Nonblocking: never queue or retry old audio beyond this frame.
-            int written = track.write(pcm, 0, pcm.length, AudioTrack.WRITE_NON_BLOCKING);
+            // Explicit PCM16 short samples: avoid byte-alignment ambiguity.
+            // Nonblocking; any unwritten tail is discarded, never replayed.
+            ByteBuffer bytes = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN);
+            for (int i = 0; i < SAMPLES; i++) samples[i] = bytes.getShort();
+            int written = track.write(samples, 0, samples.length, AudioTrack.WRITE_NON_BLOCKING);
             if (written < 0) throw new IllegalStateException("Playback failed");
           }
         }
