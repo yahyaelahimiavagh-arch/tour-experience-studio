@@ -77,3 +77,5 @@ CORE-01: `TES_ENABLE_INTEGRATED_TOUR=true` opens the local integrated tour room 
 CORE-02: opt-in Android-only PCM program candidate (integrated tour + `TES_ENABLE_PCM_PROGRAM=true`, explicit selection at both ends): typed native capture, DSP, encrypted WebRTC data-only transport and typed playback. Default RTP remains mic-only. Two-guest experimental cap; no APK, device proof, iOS or WAN integration. [Source lane and proof gate](docs/architecture/core-integration-02.md).
 
 CORE-03: bounded PCM flow indicators, stale/backlog drops, queue-admission watchdog, safe explicit reconnect and local voice-first visual gating. No receiver delivery or audible-output claim; [flow/recovery proof gate](docs/architecture/core-integration-03.md).
+
+CORE-04: integrated local role workspace, exact route audio preflight and disposable Android runner source/permission/plugin resolution check. No cross-build or app package. [Controlled Android test gate and remaining work](docs/architecture/core-integration-04.md).

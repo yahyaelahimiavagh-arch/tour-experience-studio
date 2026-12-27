@@ -205,3 +205,14 @@ PR #14 merged at `72801caa9a3141cb24caf3c9e2c002c8cd354619`. CI run 52145417573 
 [Architecture and physical proof gates](architecture/core-integration-03.md). The 2/12/15 s watchdogs and 40 ms sender age are source-level candidate limits, not physical measurements. Android PCM remains opt-in with two listener cap, iOS/online, native runner, real audio and security gates pending.
 
 PR #15 merged at `ec5eb97c16d05fcc46ee0be98d7f3e0abe00dbc7`. CI run 52148149660 passed both jobs: Flutter analyzer no issues (corrected project-consistent Material deprecation annotation on new widget test), 126 Dart tests passed (9 new bounded flow/sequence/local pressure/deadline/watchdog/mute generation/native queue refusal/concurrent close/widget tests), read-only capture host check, host synthetic JNI bridge, Android Java source against API 36 and Flutter embedding, actual native DSP tests and source filename guard. No APK/AAB/IPA, Android Gradle/NDK or installed runner, actual hardware/audio, receiver-to-host feedback, real latency, camera coexistence, iOS or WAN program proof. Next: consolidate source readiness and runner/field validation gate; no package until owner authorizes. No supported capacity or production-security claim.
+
+## CORE-04 — integrated role entry and controlled Android runner preflight
+
+| Task | Status | Evidence / remaining verification |
+|---|---|---|
+| CORE-04-T01 | Source candidate | Passive role-specific local entry and explicit session teardown before role change; existing controls reused and protocol authority unchanged. |
+| CORE-04-T02 | Source candidate | Exact revision local audio preflight with deduplicated verification, advisory unavailable-cue counts and live re-verification. Shared in-memory evidence and detailed readiness blockers. |
+| CORE-04-T03 | Source checks pending CI | Disposable pinned Flutter Android template source, debug manifest/permission policy, path and plugin metadata verification. No Gradle/NDK app build or binary. |
+| CORE-04-T04 | Awaiting owner authorization / devices | First narrowly scoped Android field validation only after explicit package approval; physical proof, camera coexistence, iOS/WAN/map/security and scale open. |
+
+See [field plan](architecture/core-integration-04.md). No package, signing, service spending, real traveler trial or store release.

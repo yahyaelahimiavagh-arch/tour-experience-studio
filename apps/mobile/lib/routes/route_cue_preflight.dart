@@ -28,3 +28,40 @@ Future<VerifiedAudioAsset> verifyCandidateCue({
   }
   throw const FormatException('Cue stop not in route');
 }
+
+/// Local advisory check only, tied to the selected immutable revision. It
+/// never grants live approval or retains file handles, assets, paths or audio.
+class RouteAudioPreflight {
+  const RouteAudioPreflight({required this.routeId, required this.routeVersion,
+    required this.narrationStops, required this.verifiedStops, required this.unavailableStops});
+  final String routeId;
+  final int routeVersion, narrationStops, verifiedStops, unavailableStops;
+  int get configuredStops => verifiedStops + unavailableStops;
+  bool appliesTo(RouteManifest route) => routeId == route.id && routeVersion == route.version;
+}
+
+/// Verify each distinct asset at most once per explicit route selection.
+/// No media playback, permissions, downloads or background work. The live
+/// controller must repeat rights/hash verification at actual cue approval.
+Future<RouteAudioPreflight> inspectRouteAudio(RouteManifest route, AuthorizedAudioStore audio,
+    {bool Function()? stillAllowed}) async {
+  final hashes = <String, String?>{};
+  var narration = 0, verified = 0, unavailable = 0;
+  void check() {
+    if (stillAllowed?.call() == false) throw StateError('Route inspection cancelled');
+  }
+  for (final stop in route.stops) {
+    check();
+    final ref = stop.soundtrack;
+    if (ref == null) { narration++; continue; }
+    if (!hashes.containsKey(ref.assetId)) {
+      try { hashes[ref.assetId] = (await audio.verify(ref.assetId)).metadata.sha256Hex; }
+      catch (_) { hashes[ref.assetId] = null; }
+      check();
+    }
+    if (hashes[ref.assetId] == ref.sha256Hex) { verified++; }
+    else { unavailable++; }
+  }
+  return RouteAudioPreflight(routeId: route.id, routeVersion: route.version,
+    narrationStops: narration, verifiedStops: verified, unavailableStops: unavailable);
+}

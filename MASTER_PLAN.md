@@ -47,3 +47,7 @@ Work on source, static analysis and relevant automated tests without routine dis
 Changed source is implemented, relevant checks are passed, documentation and acceptance evidence are updated, and critical regressions are not known. For device-dependent work, a physical test is required before that part is marked verified. Report blockers rather than silently claiming completion.
 
 Current task status: docs/TASK_LOG.md. Architecture decisions: docs/adr/README.md.
+
+## Core integration follow-ups (after P10 source checks)
+
+CORE-01 pinned route/room and real PCM program core; CORE-02 opt-in Android typed PCM data-only program source; CORE-03 bounded flow/recovery; CORE-04 role entry, route preflight and disposable Android runner source stage. These are source gates only. The default remains mic-only and PCM is a two-listener experiment. An explicit owner-authorized Android debug test package is required for physical proof; neither source CI nor operator observations authorize it. iOS, online mixed media, street/offline map, scale, localization and production security/store gates remain separate. See the [CORE-04 field plan](docs/architecture/core-integration-04.md).
