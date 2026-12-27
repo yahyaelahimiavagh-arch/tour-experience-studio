@@ -22,24 +22,26 @@ import 'sdp_policy.dart';
 /// One explicitly captured microphone, a separate outbound peer for each
 /// guest. No music is injected and no guest publishes a microphone/camera.
 class WebRtcRoomHostMedia implements RoomHostMedia {
-  WebRtcRoomHostMedia._(this._microphone);
+  WebRtcRoomHostMedia._(this._microphone, this._peerFactory);
+  final Future<RTCPeerConnection> Function() _peerFactory;
   final MediaStream _microphone;
   final Map<String, RTCPeerConnection> _peers = {};
   final Set<String> _pending = {};
   bool _closed = false;
 
-  static Future<WebRtcRoomHostMedia> capture() async {
+  static Future<WebRtcRoomHostMedia> capture({Future<RTCPeerConnection> Function()? peerFactory}) async {
     final stream = await navigator.mediaDevices.getUserMedia(<String, dynamic>{
       'audio': <String, dynamic>{
         'echoCancellation': true, 'noiseSuppression': true, 'autoGainControl': true,
       },
       'video': false,
     });
-    if (stream.getAudioTracks().isEmpty) {
+    if (stream.getAudioTracks().length != 1 || stream.getVideoTracks().isNotEmpty) {
+      for (final track in stream.getTracks()) { await track.stop(); }
       await stream.dispose();
       throw StateError('No microphone track');
     }
-    return WebRtcRoomHostMedia._(stream);
+    return WebRtcRoomHostMedia._(stream, peerFactory ?? createLocalPeer);
   }
 
   Future<VoiceHealth> voiceHealth(String memberId) async {
@@ -66,7 +68,7 @@ class WebRtcRoomHostMedia implements RoomHostMedia {
     RTCPeerConnection? connection;
     var registered = false;
     try {
-      connection = await createLocalPeer();
+      connection = await _peerFactory();
       final current = connection;
       if (_closed || !_pending.contains(memberId)) throw StateError('Invitation revoked');
       _peers[memberId] = current;

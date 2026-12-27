@@ -126,3 +126,14 @@ PR #8 merged at `99e24a8b7c700f7cf8daa883c6b9a147cab68c91`. Final CI run 5213123
 P07 first source gate only; no user coordinates/records committed, no paid services, no APK/AAB/IPA. Existing trusted LAN development boundary persists. P01/P03 actual mic + soundtrack mix injection and native performance/device gates remain open.
 
 PR #9 merged at `8ba41441d872a320ef5c83dfb834015610d09830`. Final CI run 52132792839 passed: Flutter analyzer no issues, 71 Dart tests passed (10 new authority, real loopback HTTP with fake audio, location consent/lifecycle/filter/revoke race and enlarged-text RTL widget tests), Android read-only capture host test and C++ mixer tests passed. The preceding Material compatibility annotation and unused-import warnings were corrected. No physical GPS, background/permission behavior, screen reader, real traveler network or real map measured. T04 app-wide localization remains partial. Next: P08 online transport source while carrying forward P01/P03 and P07 unfinished physical/integration gates. No APK/AAB/IPA.
+
+## P08 — online voice first source gate
+
+| Task | Status | Evidence / remaining verification |
+|---|---|---|
+| P08-T01 | Source implemented; CI pending | Separate HTTPS trial signaling service and ephemeral room/guest authority, runtime operator secret, strict DTLS audio-only SDP, scoped tokens, lease and size/rate bounds, no default service. Production identity/security audit and deployment remain pending. |
+| P08-T02 | Source comparison | Direct peer / TURN / SFU / buffered distribution tradeoffs and illustrative bandwidth assumptions; no current vendor pricing or contract. Measured requirements and cost decision pending. |
+| P08-T03 | Source implemented; CI pending | Explicit separate online mic-only director/listener UI and WebRTC adapters, operator ICE config, no auto failover, independent LAN. Real WAN/CGNAT/ICE/native playback and integrated music/visual/coordination remain pending. |
+| P08-T04 | Source tests pending | Synthetic capacity/lease, actual loopback signaling with fake media, TLS fixture and redirect/credential isolation; actual load/latency/reconnect unverified. |
+
+No external service, paid API or distribution artifact. P01/P03 native actual soundtrack injection remains open. Next: P09 pilot hardening source and measured-proof preparation.
