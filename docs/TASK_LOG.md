@@ -68,8 +68,10 @@ PR #4 merged at `1a1b09cc06a1f8be2a03d4e1c5ce84351550873a`. Source checks run 52
 
 | Task | Status | Evidence / remaining verification |
 |---|---|---|
-| P04-T02 | Source implemented; CI pending | Pinned geolocator foreground adapter, director-only opt-in lifecycle, cancellation generation, stale/poor/mocked sample rejection, timestamp anchoring, permission/service checks, in-memory-only current fix. Android/iOS runner permissions and physical location/airplane-mode checks pending. |
-| P04-T03 | Source implemented; CI pending | Provider-independent, synthetic ordered route and bounded north-up offline schematic, entrance/exit rings, selectable stops, director marker and list fallback. Not street basemap/navigation; persistent route data P05. |
+| P04-T02 | Source checks passed; device pending | Pinned geolocator foreground adapter, director-only opt-in lifecycle, cancellation generation, stale/poor/mocked sample rejection, timestamp anchoring, permission/service checks, in-memory-only current fix. Android/iOS runner permissions and physical location/airplane-mode checks pending. |
+| P04-T03 | Source checks passed; device pending | Provider-independent, synthetic ordered route and bounded north-up offline schematic, entrance/exit rings, selectable stops, director marker and list fallback. Not street basemap/navigation; persistent route data P05. |
 | P04-T04 | Partial | Development route screen now exposes exact-prompt manual/GPS suggestion, approval/skip and honest playback-unavailable state. Real studio cue and authority integration remain open. |
 
-No paid cloud/maps service, location data persistence/upload, native runner or distributable artifact. P01-T03 remains mic-only. Next: source validation, P05 versioned manifest/route preparation and source-safe approved cue integration.
+No paid cloud/maps service, location data persistence/upload, native runner or distributable artifact. P01-T03 remains mic-only. Next: P05 versioned manifest/route preparation and source-safe approved cue integration.
+
+PR #5 merged at `aaa0065eacbd32c636c83da93aa503c227123ed7`. CI run 52126124807 passed: geolocator 14.0.2 resolved, Flutter analyzer had no issues, all 35 Dart tests passed (11 new location/route tests), Android read-only capture host test and C++ mixer tests passed. Earlier strict typing/Material compatibility and widget viewport test issues were corrected. The final widget test demonstrates selecting a route pin and approving a cue with zero platform-location calls. No physical GPS, map provider, native runner, real program soundtrack or distribution artifact verified/produced.
