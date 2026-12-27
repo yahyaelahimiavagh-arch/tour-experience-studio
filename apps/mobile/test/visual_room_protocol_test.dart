@@ -95,6 +95,11 @@ void main() {
       await expectLater(guest.fetchStill(member, ticket.epoch), fault(410));
       expect((await guest.fetchStill(member, status.videoEpoch)).hash, image.hash);
       await expectLater(guest.fetchStill(member, status.videoEpoch), fault(429));
+      visual.select(camera.sourceId);
+      expect((await guest.status(member)).videoSelected, isTrue);
+      expect((await guest.status(member)).stillSelected, isFalse);
+      await expectLater(guest.fetchStill(member, status.videoEpoch), fault(410));
+      visual.selectStill(image);
       await visual.observeVoice([VoiceHealth.degraded]);
       await visual.observeVoice([VoiceHealth.degraded]);
       expect(visual.quality, VisualQuality.reduced);

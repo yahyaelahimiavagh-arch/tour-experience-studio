@@ -327,7 +327,7 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
                 child: const Text('View selected educational image')),
             if (guest.still != null) ...[
               Image.memory(guest.still!.bytes, fit: BoxFit.contain, height: 180, gaplessPlayback: false,
-                errorBuilder: (_, _, _) => const Text('Image unavailable')),
+                errorBuilder: (context, error, stackTrace) => const Text('Image unavailable')),
               OutlinedButton(onPressed: guest.clearStill, child: const Text('Hide image · keep audio')),
             ],
             OutlinedButton(onPressed: _busy ? null : () => _join(reconnect: true),
