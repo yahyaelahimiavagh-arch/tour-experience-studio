@@ -1,0 +1,21 @@
+# CORE-02 — explicit Android PCM program lane
+
+Source-only candidate, not a supported product or measured delivery claim. CORE-01's exact pinned WebRTC capture-processing ABI remains unavailable. Instead of rewriting an unknown capture buffer, this lane owns typed capture, mixing and playback. Default WebRTC audio remains unchanged, with soundtrack unavailable. Online and iOS do not use this lane.
+
+## Explicit gate and data path
+
+Require `TES_ENABLE_INTEGRATED_TOUR=true` and `TES_ENABLE_PCM_PROGRAM=true` on Android; select experimental PCM individually on guide and guest before joining. Room mode is negotiated before membership, and mismatched modes are rejected rather than auto-falling back. Capacity is deliberately capped at two guests, not a proven capacity.
+
+1. Director starts a room and grants microphone permission (permission prompt requires explicit retry). Android AudioRecord captures verified 48 kHz mono PCM16, 480 samples per 10 ms frame in foreground. No WebRTC audio track is acquired.
+2. Native JNI invokes the real `TourProgramSession` DSP with typed short arrays. Dart verifies rights and immutable WAV before staging generation-tagged bounded decks. Native prepared frame capacity, prefill, explicit approval, commit, crossfade, voice ducking, cancel, underrun and stop follow CORE-01. Disk reads run outside native capture. Music failure should degrade to voice; capture/invalid cancellation failures fail closed.
+3. Fixed binary TES1 packet: four-byte tag, unsigned 32-bit big-endian sequence, 960 little-endian signed PCM16 bytes. Source events and per-peer sends are bounded and discard congestion without retaining program history. A dedicated unordered, zero-retransmission DTLS/SCTP WebRTC data channel, not an RTP audio track, carries the actual mixed program to answered, connected, authorized, unmuted guests only. This is **not** WebRTC RTP injection or Opus encoding.
+4. Guest uses the existing membership and consent/listener gate. It never requests a mic. Native AudioTrack receives bounded packets only while allowed; stale/duplicate/reordered and busy frames are dropped. Mute/leave/background clear queued data. No automatic restart after interruption; verify real platform behavior.
+5. Route suggestions, director approval, guest itinerary, optional camera/still and coordination reuse the local room. Voice-stat health is unknown in PCM mode (no RTP stats), so existing conservative voice-priority policy may suspend optional visuals.
+
+Pinned API basis: [flutter_webrtc v1.8.0](https://github.com/flutter-webrtc/flutter-webrtc/tree/v1.8.0) data channel API and Android RTCDataChannelInit mapping; [webrtc-interface v1.6.0](https://github.com/flutter-webrtc/webrtc-interface/tree/v1.6.0) ordered/maxRetransmits options. No proprietary audio source or music used. DTLS encrypts the channel; existing trusted-LAN HTTP signaling is not authenticated production signaling. Do not treat transport encryption as full identity/security proof.
+
+## Verification gate and limits
+
+Host DSP and JNI synthetic PCM tests, Dart packet/SDP/mode authorization, cue/receiver gating and regression tests. CI also attempts Java source compilation against Android API 36 and Flutter embedding (explicitly reports a skip if SDK/embedding absent). No Android Gradle, NDK cross-compile, runner, APK/AAB/IPA or device test in this gate. No audible output is asserted. 100 packets/s, 0.768 Mbit/s raw PCM per guest or 1.536 Mbit/s for two before all framing, overhead and other traffic. No actual latency, packet loss, jitter, battery, Bluetooth routing, echo processing or capacity measurement; raw packet approach is a bounded experiment, not a scale commitment.
+
+Next native runner/field gate, only with owner authorization: verify plugin registration, permission denial/retry, AudioRecord/AudioTrack profile/routing, physical mic-to-guest while WAN is disconnected, permitted cue plus mic, quiet/speech ducking and transitions, wired/Bluetooth output, director and guest mute, leave/rejoin, background, interruption, source/asset failure and prolonged two-listener session. Measure delay, losses, CPU, RAM, thermal/battery and recovery. Review authenticated signaling, audio quality/codec/bandwidth and iOS/online equivalent paths before considering supported release. Keep mic-only default; no package authorized.

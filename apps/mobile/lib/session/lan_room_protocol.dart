@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../domain.dart';
+import '../program/pcm_wire.dart';
 import '../coordination/coordination_room.dart';
 import '../coordination/coordination_models.dart';
 import '../media/lan_signaling.dart';
@@ -103,7 +104,7 @@ abstract interface class RoomHostMedia {
 /// Guest audio protocol remains receive-only. Optional separately authorized
 /// video extension has no remote director/admin endpoint.
 class LanRoomServer {
-  LanRoomServer._(this._http, this.authority, this.media, this.invite, this._onChange, this.visual, this.coordination, this.liveRoute);
+  LanRoomServer._(this._http, this.authority, this.media, this.invite, this._onChange, this.visual, this.coordination, this.liveRoute, this.audioMode);
   final HttpServer _http;
   final RoomAuthority authority;
   final RoomHostMedia media;
@@ -111,6 +112,7 @@ class LanRoomServer {
   final VisualRoom? visual;
   final CoordinationRoom? coordination;
   final LiveRoutePublisher? liveRoute;
+  final RoomAudioMode audioMode;
   final void Function() _onChange;
   Timer? _sweep;
   bool _closed = false;
@@ -124,6 +126,7 @@ class LanRoomServer {
     VisualHostMedia? visualMedia,
     bool enableCoordination = false,
     LiveRoutePublisher? liveRoute,
+    RoomAudioMode audioMode = RoomAudioMode.rtcAudio,
   }) async {
     if (!isLanIpv4(address, allowLoopback: allowLoopback)) {
       throw const FormatException('Private IPv4 required');
@@ -135,7 +138,7 @@ class LanRoomServer {
     );
     final visual = visualMedia == null ? null : VisualRoom(room: authority, media: visualMedia, onChange: onChange);
     final coordination = enableCoordination ? CoordinationRoom(authority, onChange: onChange) : null;
-    final server = LanRoomServer._(http, authority, media, invite, onChange, visual, coordination, liveRoute);
+    final server = LanRoomServer._(http, authority, media, invite, onChange, visual, coordination, liveRoute, audioMode);
     http.listen((request) => unawaited(server._handle(request)));
     server._sweep = Timer.periodic(const Duration(seconds: 5), (_) {
       unawaited(server._expire());
@@ -171,6 +174,9 @@ class LanRoomServer {
   Future<Map<String, dynamic>> _join(HttpRequest request) async {
     final body = await _jsonBody(request);
     if (body['version'] != _protocol) throw const RoomFault(400, 'version_mismatch');
+    if ((body['audioMode'] ?? RoomAudioMode.rtcAudio.name) != audioMode.name) {
+      throw const RoomFault(400, 'audio_mode_mismatch');
+    }
     final role = body['role'];
     if (role is! String) throw const RoomFault(400, 'role_required');
     final credentials = authority.join(_bearer(request), role: role);
@@ -190,6 +196,7 @@ class LanRoomServer {
       }
       return {
         'version': _protocol,
+        'audioMode': audioMode.name,
         'sessionId': credentials.sessionId,
         'memberId': credentials.memberId,
         'memberToken': credentials.token,
@@ -457,11 +464,13 @@ class LanRoomClient {
     return _jsonBody(response).timeout(timeout);
   }
 
-  Future<RoomJoinResult> join() async {
+  Future<RoomJoinResult> join({RoomAudioMode audioMode = RoomAudioMode.rtcAudio}) async {
     final result = await _request('POST', '/v1/join', invite.token, {
-      'version': _protocol, 'role': 'guest',
+      'version': _protocol, 'role': 'guest', 'audioMode': audioMode.name,
     });
-    if (result['version'] != _protocol) throw const FormatException('Protocol mismatch');
+    if (result['version'] != _protocol || (result['audioMode'] ?? RoomAudioMode.rtcAudio.name) != audioMode.name) {
+      throw const FormatException('Protocol or audio mode mismatch');
+    }
     return RoomJoinResult(
       GuestCredentials(
         sessionId: _id(result['sessionId']), memberId: _id(result['memberId']),

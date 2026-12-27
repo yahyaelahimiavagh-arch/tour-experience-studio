@@ -7,6 +7,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../media/lan_signaling.dart';
+import '../program/pcm_wire.dart';
 import '../session/webrtc_room.dart';
 import '../visual/camera_contributor.dart';
 import '../visual/visual_room.dart';
@@ -43,6 +44,9 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
   RouteWorkspace? _workspace;
   LanRoomGuest? _guest;
   bool _busy = false;
+  bool _pcmTrial = false;
+  bool get _pcmOption => widget.enableTour && Platform.isAndroid && const bool.fromEnvironment('TES_ENABLE_PCM_PROGRAM');
+  RoomAudioMode get _audioMode => _pcmOption && _pcmTrial ? RoomAudioMode.pcmProgram : RoomAudioMode.rtcAudio;
   String? _message;
   List<String> _interfaces = const [];
 
@@ -120,11 +124,11 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
       if (!allowed()) return;
       final host = await LanRoomHost.start(address, onChange: _changed,
         enableVisual: widget.enableVisual, enableCoordination: widget.enableCoordination,
-        route: route, routeAudio: route == null ? null : workspace!.audio, stillAllowed: allowed);
+        route: route, routeAudio: route == null ? null : workspace!.audio, audioMode: _audioMode, stillAllowed: allowed);
       if (!allowed()) { await host.close(); return; }
       setState(() => _host = host);
     } on Object {
-      if (allowed()) setState(() => _message = 'Start failed. Check route revision, microphone permission and local network.');
+      if (allowed()) setState(() => _message = 'Start failed. Check route revision, microphone permission, local network and selected audio mode. If Android requested permission, retry explicitly.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -142,7 +146,7 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
         await previous?.close();
       }
       if (!allowed()) return;
-      final guest = await LanRoomGuest.join(_invitation.text, onChange: _changed, stillAllowed: allowed);
+      final guest = await LanRoomGuest.join(_invitation.text, onChange: _changed, audioMode: _audioMode, stillAllowed: allowed);
       if (!allowed()) { await guest.close(); return; }
       guest.coordinationForeground(_foreground);
       setState(() => _guest = guest);
@@ -277,6 +281,11 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
           ),
           if (host == null && guest == null && assistant == null) ...[
             const SizedBox(height: 16),
+            if (_pcmOption)
+              SwitchListTile(contentPadding: EdgeInsets.zero,
+                title: const Text('Experimental Android PCM program'),
+                subtitle: const Text('Separate encrypted data-only mode. Both phones must explicitly select it. No automatic fallback; device test required.'),
+                value: _pcmTrial, onChanged: _busy || _closing ? null : (value) => setState(() => _pcmTrial = value)),
             if (widget.enableTour) ...[
               Text('Director route', style: Theme.of(context).textTheme.titleLarge),
               Text(_selectedRoute == null ? 'No route selected · narration-only room'
@@ -319,14 +328,14 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
               child: QrImageView(data: host.invitation, size: 190.0))),
             const Text('Share the invitation only with intended guests. Camera scanning is not enabled yet.'),
             SelectableText(host.invitation),
-            Text('Members: ${host.guests.length} / 5'),
+            Text('Members: ${host.guests.length} / ${host.server.authority.capacity}'),
             for (final member in host.guests)
               ListTile(contentPadding: EdgeInsets.zero,
                 title: Text('Guest ${member.number}'),
                 subtitle: Text(member.connection.name)),
             FilledButton(onPressed: _busy ? null : () {
               host.setMuted(!host.muted); _changed();
-            }, child: Text(host.muted ? 'Unmute microphone' : 'Mute microphone')),
+            }, child: Text(host.audioMode == RoomAudioMode.pcmProgram ? (host.muted ? 'Unmute program' : 'Mute all program audio') : (host.muted ? 'Unmute microphone' : 'Mute microphone'))),
           ],
           if (host?.tour != null)
             LiveTourPanel(key: ObjectKey(host!.tour), tour: host.tour!),
@@ -394,16 +403,16 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
           if (guest != null) ...[
             const SizedBox(height: 16),
             Text('Connection: ${guest.connection.name}'),
-            Text(guest.closed ? 'Membership ended; reconnect explicitly.' : guest.listening ? 'Listening authorized — audible output unverified.' : guest.receivedTrack ? 'Track received; listening paused until authorized.'
-                : 'Waiting for guide audio track.'),
+            Text(guest.closed ? 'Membership ended; reconnect explicitly.' : guest.listening ? 'Listening authorized — audible output unverified.' : guest.receivedTrack ? (guest.audioMode == RoomAudioMode.pcmProgram ? 'Program channel received; listening paused until authorized.' : 'Track received; listening paused until authorized.')
+                : (guest.audioMode == RoomAudioMode.pcmProgram ? 'Waiting for guide program channel.' : 'Waiting for guide audio track.')),
             if (guest.statusUnavailable) const Text('Room status unavailable. Rejoin if needed.'),
             if (guest.remote != null)
-              Text(guest.remote!.hostMuted ? 'Guide microphone muted' : 'Guide microphone enabled'),
+              Text(guest.audioMode == RoomAudioMode.pcmProgram ? (guest.remote!.hostMuted ? 'Program muted by guide' : 'PCM program authorized') : (guest.remote!.hostMuted ? 'Guide microphone muted' : 'Guide microphone enabled')),
             FilledButton(onPressed: _busy || guest.closed ? null : () => guest.setMuted(!guest.muted),
               child: Text(guest.muted ? 'Resume local listening' : 'Mute local listening')),
             if (widget.enableTour && guest.liveRoute != null)
               GuestLiveRoutePanel(snapshot: guest.liveRoute!),
-            if (!guest.closed) AudioDiagnosticsPanel(key: ObjectKey(guest), read: guest.readAudioStats),
+            if (!guest.closed && guest.audioMode == RoomAudioMode.rtcAudio) AudioDiagnosticsPanel(key: ObjectKey(guest), read: guest.readAudioStats),
             if (widget.enableCoordination && !guest.closed)
               GuestCoordinationPanel(guest: guest),
             if (widget.enableVisual && guest.videoAllowed && !guest.videoActive)

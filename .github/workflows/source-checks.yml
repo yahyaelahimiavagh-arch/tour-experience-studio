@@ -9,6 +9,8 @@ on:
       - 'native/android/**'
       - 'tests/android/**'
       - 'scripts/test-capture-probe.py'
+      - 'scripts/test-program-jni.sh'
+      - 'scripts/check-program-android-source.sh'
       - 'tests/native/**'
       - 'scripts/test-native-mixer.sh'
       - 'scripts/inspect-webrtc-audio.py'
@@ -22,6 +24,8 @@ on:
       - 'native/android/**'
       - 'tests/android/**'
       - 'scripts/test-capture-probe.py'
+      - 'scripts/test-program-jni.sh'
+      - 'scripts/check-program-android-source.sh'
       - 'tests/native/**'
       - 'scripts/test-native-mixer.sh'
       - 'scripts/inspect-webrtc-audio.py'
@@ -49,6 +53,10 @@ jobs:
         run: python3 ../../scripts/inspect-webrtc-audio.py
       - name: Host capture probe check
         run: python3 ../../scripts/test-capture-probe.py
+      - name: Host program JNI check
+        run: sh ../../scripts/test-program-jni.sh
+      - name: Android program plugin Java source check
+        run: sh ../../scripts/check-program-android-source.sh
       - name: Analyze
         run: flutter analyze
       - name: Test
