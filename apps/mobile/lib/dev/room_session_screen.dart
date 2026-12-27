@@ -14,11 +14,12 @@ import '../visual/voice_priority.dart';
 import '../visual/still_import.dart';
 import '../visual/still_media.dart';
 import 'video_panel.dart';
+import 'coordination_panel.dart';
 
 /// Explicit opt-in test UI. It is not a production authentication boundary.
 class RoomSessionScreen extends StatefulWidget {
-  const RoomSessionScreen({super.key, this.enableVisual = false});
-  final bool enableVisual;
+  const RoomSessionScreen({super.key, this.enableVisual = false, this.enableCoordination = false});
+  final bool enableVisual, enableCoordination;
   @override
   State<RoomSessionScreen> createState() => _RoomSessionScreenState();
 }
@@ -71,7 +72,7 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
     setState(() { _busy = true; _message = null; });
     try {
       final host = await LanRoomHost.start(address, onChange: _changed,
-        enableVisual: widget.enableVisual);
+        enableVisual: widget.enableVisual, enableCoordination: widget.enableCoordination);
       if (!mounted) { await host.close(); return; }
       setState(() => _host = host);
     } on Object {
@@ -92,6 +93,7 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
       }
       final guest = await LanRoomGuest.join(_invitation.text, onChange: _changed);
       if (!mounted) { await guest.close(); return; }
+      guest.coordinationForeground(_foreground);
       setState(() => _guest = guest);
     } on Object {
       if (mounted) setState(() => _message = 'Join failed. Check invitation, room capacity and Wi-Fi.');
@@ -148,7 +150,10 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
     if (assistant != null) {
       assistant.setForeground(_foreground, permissionDialogPossible: state == AppLifecycleState.inactive);
     }
+    _guest?.coordinationForeground(_foreground);
     if (!_foreground) {
+      final coordination = _host?.coordination;
+      if (coordination != null && coordination.locationAllowed) coordination.setLocationAllowed(false);
       final guest = _guest;
       if (guest != null) { guest.clearStill(); unawaited(guest.stopVideo()); }
       final visual = _host?.visual;
@@ -246,6 +251,8 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
               host.setMuted(!host.muted); _changed();
             }, child: Text(host.muted ? 'Unmute microphone' : 'Mute microphone')),
           ],
+          if (host?.coordination != null)
+            DirectorCoordinationPanel(room: host!.coordination!),
           if (visual != null) ...[
             const Divider(height: 32),
             Text('Visual program', style: Theme.of(context).textTheme.titleLarge),
@@ -315,6 +322,8 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
               Text(guest.remote!.hostMuted ? 'Guide microphone muted' : 'Guide microphone enabled'),
             FilledButton(onPressed: _busy ? null : () => guest.setMuted(!guest.muted),
               child: Text(guest.muted ? 'Resume local listening' : 'Mute local listening')),
+            if (widget.enableCoordination)
+              GuestCoordinationPanel(guest: guest),
             if (widget.enableVisual && guest.videoAllowed && !guest.videoActive)
               OutlinedButton(onPressed: _busy ? null : () => _visualAction(guest.startVideo),
                 child: const Text('Watch selected camera')),

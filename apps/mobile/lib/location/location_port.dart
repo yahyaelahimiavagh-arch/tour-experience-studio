@@ -1,4 +1,4 @@
-/// Foreground-only platform boundary. No guest-location or background API.
+/// Foreground-only platform boundary. Explicit director scene or guest consent adapter; no background API.
 enum ForegroundPermission { denied, blocked, granted, unavailable }
 
 class LocationReading {

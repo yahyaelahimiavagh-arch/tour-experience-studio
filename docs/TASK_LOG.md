@@ -113,3 +113,14 @@ PR #7 merged at `42bd797e0573e7131901e11fff4ec5815de58d06`. CI run 52129746446 p
 No APK/AAB/IPA, paid service, media recording or public user assets. P01/P03 actual mix injection and other physical device gates remain open. Next: P07 coordination source.
 
 PR #8 merged at `99e24a8b7c700f7cf8daa883c6b9a147cab68c91`. Final CI run 52131231419 passed: Flutter analyzer no issues, 61 Dart tests passed (7 new tests for voice telemetry and policy, bounded PNG normalization, authority throttles and actual loopback HTTP image selection/fetch/switch/suspension with fake audio/video). Android read-only capture host test and C++ mixer tests passed. Prior analysis callback compatibility and Flutter test-binding HTTP interception were corrected; the independent image decoder tests and real loopback HTTP tests both pass. No physical camera/encoder/RTCP/voice latency evidence or distribution artifact. P06 source gate complete; physical validation remains pending.
+
+## P07 — group coordination first source gate
+
+| Task | Status | Evidence / remaining verification |
+|---|---|---|
+| P07-T01 | Source implemented; CI pending | Director-only gathering point and announcement, exact acknowledgment, guest-only status DTO, bounded text and expiry. Real tour delivery/native usability pending. |
+| P07-T02 | Source implemented; CI pending | Director allow switch + guest explicit foreground consent, approximate latest-only GPS, monotonic consent/revoke, disconnect/expiry, private director list and approximate distance; physical GPS/revocation and map integration pending. |
+| P07-T03 | Source implemented; CI pending | Bounded one pending text question per guest, cooldown, private reply/dismiss/withdraw and role isolation; real session test pending. |
+| P07-T04 | Partial | Coordination panel labels EN/TR/FA/AR, RTL, accessible native controls/live region; other screens/localization persistence/device accessibility remain open. |
+
+P07 first source gate only; no user coordinates/records committed, no paid services, no APK/AAB/IPA. Existing trusted LAN development boundary persists. P01/P03 actual mic + soundtrack mix injection and native performance/device gates remain open.

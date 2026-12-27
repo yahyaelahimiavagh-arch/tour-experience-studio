@@ -4,6 +4,11 @@ import 'dart:io';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../domain.dart';
+import '../coordination/coordination_room.dart';
+import '../coordination/coordination_models.dart';
+import '../coordination/guest_location_share.dart';
+import '../location/geolocator_port.dart';
+import '../location/location_port.dart';
 import '../media/lan_signaling.dart';
 import '../media/local_rtc_peer.dart';
 import '../visual/webrtc_visual_media.dart';
@@ -158,6 +163,7 @@ class LanRoomHost {
   final WebRtcRoomHostMedia media;
   final WebRtcVisualHostMedia? visualMedia;
   VisualRoom? get visual => server.visual;
+  CoordinationRoom? get coordination => server.coordination;
   String issueCameraInvitation() => server.issueCameraInvitation();
 
   static Future<LanRoomHost> start(
@@ -165,6 +171,7 @@ class LanRoomHost {
     required void Function() onChange,
     int capacity = 5,
     bool enableVisual = false,
+    bool enableCoordination = false,
   }) async {
     if (!isLanIpv4(address)) throw const FormatException('Private IPv4 required');
     final authority = RoomAuthority(capacity: capacity);
@@ -173,7 +180,7 @@ class LanRoomHost {
     try {
       final server = await LanRoomServer.start(
         address: address, authority: authority, media: media, onChange: onChange,
-        visualMedia: visualMedia,
+        visualMedia: visualMedia, enableCoordination: enableCoordination,
       );
       return LanRoomHost._(server, media, visualMedia);
     } on Object {
@@ -216,6 +223,41 @@ class LanRoomGuest {
   ConnectionStatus _connection = ConnectionStatus.connecting;
   RoomRemoteStatus? _remote;
   GuestVideoReceiver? _video;
+  GuestLocationShare? _locationShare;
+  GuestLocationShare? get locationShare => _locationShare;
+  CoordinationSnapshot? get coordination => _remote?.coordination;
+  bool _foreground = true;
+  void coordinationForeground(bool value) {
+    _foreground = value;
+    _locationShare?.setForeground(value);
+  }
+  Future<void> startLocationShare() async {
+    final snapshot = coordination;
+    if (_closed || !_foreground || _connection != ConnectionStatus.connected ||
+        snapshot == null || !snapshot.locationAllowed || _statusUnavailable) {
+      throw StateError('Location sharing unavailable');
+    }
+    final share = _locationShare ??= GuestLocationShare(port: const GeolocatorPort(),
+      clock: MonotonicSessionClock(), initialSequence: snapshot.sequence,
+      consent: (sequence, enabled, policyEpoch) => _client.locationConsent(credentials, sequence, enabled, policyEpoch: policyEpoch),
+      sendPosition: (sequence, lat, lon, accuracy) => _client.sharePosition(credentials, sequence, lat, lon, accuracy),
+      onChange: () { if (!_closed) _onChange(); });
+    share.setForeground(_foreground);
+    await share.start(policyEpoch: snapshot.locationEpoch);
+  }
+  Future<void> acknowledgeAnnouncement(int id) async {
+    await _client.acknowledge(credentials, id);
+    await refresh();
+  }
+  Future<void> askQuestion(String text) async {
+    await _client.ask(credentials, text);
+    await refresh();
+  }
+  Future<void> withdrawQuestion(int id) async {
+    await _client.withdrawQuestion(credentials, id);
+    await refresh();
+  }
+
   ApprovedStill? _still;
   int _stillGeneration = 0;
   bool _stillLoading = false;
@@ -274,6 +316,8 @@ class LanRoomGuest {
         guest._connection = rtcStatus(state);
         if (guest._connection != ConnectionStatus.connected) {
           guest.clearStill();
+          final share = guest._locationShare;
+          if (share != null && share.active) unawaited(share.stop(unavailable: true));
           unawaited(guest.stopVideo());
         }
         onChange();
@@ -311,6 +355,7 @@ class LanRoomGuest {
         final previousEpoch = _remote?.videoEpoch;
         _remote = status;
         _statusUnavailable = false;
+        _locationShare?.reconcile(status.connection == ConnectionStatus.connected ? status.coordination : null);
         if (!status.stillSelected || previousEpoch != status.videoEpoch ||
             status.connection != ConnectionStatus.connected) clearStill();
         final video = _video;
@@ -323,6 +368,7 @@ class LanRoomGuest {
       if (!_closed) {
         _statusUnavailable = true;
         _remote = null;
+        _locationShare?.reconcile(null);
         clearStill();
         unawaited(stopVideo());
       }
@@ -375,6 +421,7 @@ class LanRoomGuest {
     _heartbeat?.cancel();
     clearStill();
     final videoClose = stopVideo();
+    final locationClose = _locationShare?.close();
     for (final track in _remoteTracks) { track.enabled = false; }
     try {
       await disposePeer(_peer);
@@ -383,6 +430,7 @@ class LanRoomGuest {
         await _client.leave(credentials).timeout(const Duration(seconds: 3));
       } on Object { /* The short membership lease is the fallback. */ }
       await videoClose;
+      await locationClose;
       _client.close();
     }
   }
