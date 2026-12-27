@@ -43,7 +43,8 @@ class RouteSchematic extends StatelessWidget {
                         color: selectedSceneId == route.stops[i].scene.id
                             ? scheme.primary : scheme.surface,
                         shape: CircleBorder(side: BorderSide(color: scheme.primary, width: 2)),
-                        child: InkWell(customBorder: const CircleBorder(),
+                        child: InkWell(key: ValueKey('route-pin-${route.stops[i].scene.id}'),
+                          customBorder: const CircleBorder(),
                           onTap: () => onSelect(route.stops[i].scene.id),
                           child: Center(child: Text('${i + 1}', style: TextStyle(
                             fontWeight: FontWeight.bold,
