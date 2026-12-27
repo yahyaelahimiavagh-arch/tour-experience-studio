@@ -28,9 +28,11 @@ P00 CI follow-up: SDK 3.50.4 previously resolved dependencies; analyzer failed o
 
 | Task | Status | Actual evidence / remaining verification |
 |---|---|---|
-| P02-T01 | Source implemented; CI/device pending | Room creation, separate guest memberships, QR invitation display, paste-to-join and explicit leave. Native camera scanning/deep links deferred. |
-| P02-T02 | Source implemented; device pending | One mic source per room, peer per guest, guide/guest mute and connection state. Audible playback and capacity unverified on devices. |
-| P02-T03 | Source implemented; CI/device pending | Ephemeral invitation/member tokens, authority checks, guest-only join, rejected duplicate answers, send-only host and receive-only-answer policy. Trusted LAN only; no production secure signaling claim. |
+| P02-T01 | Source checks passed; device pending | Room creation, separate guest memberships, QR invitation display, paste-to-join and explicit leave. Native camera scanning/deep links deferred. |
+| P02-T02 | Source checks passed; device pending | One mic source per room, peer per guest, guide/guest mute and connection state. Audible playback and capacity unverified on devices. |
+| P02-T03 | Source checks passed; device pending | Ephemeral invitation/member tokens, authority checks, guest-only join, rejected duplicate answers, send-only host and receive-only-answer policy. Trusted LAN only; no production secure signaling claim. |
 | P02-T04 | Partial | Heartbeat/lease expiry, end/revoke, explicit reconnect as a new membership. Platform interruption, background behavior and measured recovery pending. |
 
 P02 is available only via the development flag. The five-slot software cap is a deliberately conservative test setting, not proven hardware capacity. P01 audio-mix injection and physical gates remain open. No APK/AAB/IPA. See docs/architecture/p02-audio-room.md.
+
+P02 PR #2 merged at `6aee28a82b6ebb162d383b9445e05f907c04daea`. CI run 52118259617 passed: Flutter analyzer no issues, 14 Dart tests passed, native mixer tests passed. Source checks include authority, protocol and SDP-policy tests with synthetic data. Actual phones, QR camera scan, audio output, physical capacity and WAN-free behavior remain unverified. Next: P03 studio core, while maintaining the P01 outbound mixer injection gate.
