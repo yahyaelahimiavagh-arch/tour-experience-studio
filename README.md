@@ -53,3 +53,7 @@ See [the studio source and outbound-audio gate](docs/architecture/p03-live-audio
 ## P04 scene rules
 
 See [location-aware scene rules](docs/architecture/p04-scene-engine.md). A deterministic director-only domain engine now suggests route cues after confident dwell, prioritizes overlapping scenes, invalidates stale prompts and supports offline manual choice. The opt-in route studio now has a foreground location adapter and offline local route schematic/list. Native GPS permissions/runners, actual device tests, a street basemap, persistent route data and outbound soundtrack playback remain unverified or deferred. The Android capture-path follow-up remains a read-only diagnostic, not outbound injection.
+
+## P05 route preparation
+
+See [the route preparation and local revision contract](docs/architecture/p05-route-preparation.md). The opt-in editor prepares ordered stops, local authorized WAV references, trigger settings, immutable revisions and a guest itinerary. Real Android/iOS file selection, persistent device behavior and on-air soundtrack integration remain unverified.

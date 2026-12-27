@@ -12,10 +12,11 @@ import '../scenes/scene_engine.dart';
 /// Development-only route: synthetic coordinates, no soundtrack files.
 /// An injected port/route allows source widget tests without GPS calls.
 class SceneRouteScreen extends StatefulWidget {
-  const SceneRouteScreen({super.key, this.route, this.port, this.clock});
+  const SceneRouteScreen({super.key, this.route, this.port, this.clock, this.verifyCue});
   final RouteView? route;
   final ForegroundLocationPort? port;
   final SessionClock? clock;
+  final Future<void> Function(SceneSuggestion)? verifyCue;
 
   @override
   State<SceneRouteScreen> createState() => _SceneRouteScreenState();
@@ -25,6 +26,7 @@ class _SceneRouteScreenState extends State<SceneRouteScreen> with WidgetsBinding
   late final RouteView _route;
   late final DirectorLocationController _location;
   String? _feedback;
+  bool _verifying = false;
 
   @override
   void initState() {
@@ -88,7 +90,32 @@ class _SceneRouteScreenState extends State<SceneRouteScreen> with WidgetsBinding
 
   void _select(String id) {
     setState(() => _feedback = null);
-    _location.selectManually(id);
+    if (_location.selectManually(id) == null) {
+      setState(() => _feedback = 'No soundtrack assigned to this stop.');
+    }
+  }
+
+  Future<void> _approve(SceneSuggestion cue) async {
+    if (_verifying) return;
+    final verifier = widget.verifyCue;
+    if (verifier != null) {
+      setState(() { _verifying = true; _feedback = null; });
+      try {
+        await verifier(cue);
+      } catch (_) {
+        if (mounted) setState(() {
+          _verifying = false; _feedback = 'Soundtrack verification failed. Playback unavailable.';
+        });
+        return;
+      }
+      if (!mounted) return;
+      setState(() => _verifying = false);
+    }
+    // Recheck exact prompt after asynchronous verification; it may have
+    // expired, been skipped or been replaced by another director action.
+    final approved = _location.approve(cue);
+    if (mounted) setState(() => _feedback = approved == null
+        ? 'Suggestion expired.' : 'Cue approved · playback unavailable.');
   }
 
   @override
@@ -130,11 +157,8 @@ class _SceneRouteScreenState extends State<SceneRouteScreen> with WidgetsBinding
                 const Text('Approval only prepares a cue; program audio is not connected.'),
                 const SizedBox(height: 8),
                 Wrap(spacing: 8, children: [
-                  FilledButton(onPressed: () {
-                    final approved = _location.approve(cue);
-                    setState(() => _feedback = approved == null
-                        ? 'Suggestion expired.' : 'Cue approved · playback unavailable.');
-                  }, child: const Text('Approve cue')),
+                  FilledButton(onPressed: _verifying ? null : () => _approve(cue),
+                    child: Text(_verifying ? 'Verifying…' : 'Approve cue')),
                   OutlinedButton(onPressed: () => _location.skip(cue), child: const Text('Skip')),
                 ]),
               ],
@@ -147,8 +171,10 @@ class _SceneRouteScreenState extends State<SceneRouteScreen> with WidgetsBinding
           Card(child: ListTile(
             leading: CircleAvatar(child: Text('${i + 1}')),
             title: Text(_route.stops[i].title),
-            subtitle: Text('Scene · ${_route.stops[i].scene.enterRadiusMeters.round()} m trigger'),
-            trailing: const Icon(Icons.music_note_outlined),
+            subtitle: Text(_route.stops[i].scene.assetId == null ? 'Narration only'
+                : 'Scene · ${_route.stops[i].scene.enterRadiusMeters.round()} m trigger'),
+            trailing: Icon(_route.stops[i].scene.assetId == null
+                ? Icons.mic_none_outlined : Icons.music_note_outlined),
             onTap: () => _select(_route.stops[i].scene.id),
           )),
       ]),

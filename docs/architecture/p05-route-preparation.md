@@ -1,0 +1,19 @@
+# P05 — Route Preparation Studio (source implementation)
+
+## Local versioned data (T01/T02)
+
+A director can create a route, edit the title and ordered stops, insert/remove/reorder, supply a title and guest-facing note, enter latitude/longitude and set entry/exit radii, dwell, cooldown, priority and repeat policy. Soundtrack assignment is optional: narration-only stops remain on the route but can never produce automatic or manual soundtrack cues.
+
+`RouteManifest` schema 1 stores an immutable route ID and revision number, with a bounded 1–100 stops, safe IDs, validated finite coordinates, trigger/timing bounds, short text and exact local asset ID/SHA-256 pairs. Drafts use an optimistic base revision. Save validates the manifest and re-verifies the distinct referenced local assets and pinned hashes; missing/changed files block the save. It writes a bounded (256 KiB) UTF-8 JSON revision in app-private application support storage, stages and flushes then renames to a new filename. Earlier versions are not overwritten; an exclusive lock and isolate-local canonical-root guard enforce one writer service. No silent fallback to old data on a damaged latest revision; catalog marks that entry damaged, and explicit historical reads remain possible. Full durable crash/power-loss testing and multi-isolate/process transaction proof are deferred; no SQLite/paid backend is required for this initial scope. No automatic draft autosave, deletion, external route import/export, cloud sync, media upload or live-location history.
+
+The source-only `TES_ENABLE_ROUTE_PREPARATION` screen exposes a local library, editable drafts, version save, historical guest context, director route preview and read-only guest preview. App-private root uses the already-resolved path_provider 2.1.7. The optional file_selector 1.0.3 candidate opens the user's file chooser; the user explicitly confirms rights to the recording, underlying work and intended group use before bytes are read into the private library. Stream import validates length, WAV profile, metadata and SHA-256; no audio is downloaded or bundled. Current supported audio is mono PCM16 WAV 48 kHz, at most 32 MiB; other formats need an explicitly verified decoder/resampler. Native file-picker/path-provider lifecycle, storage permissions, copy behavior and reopen on real Android/iOS remain untested. No rights reference leaves the private asset manifest.
+
+## Guest context (T03)
+
+Allowlisted DTO with route/version/title and ordered stop IDs, titles, notes and planned coordinates. No track ID, checksum, file path, license reference, GPS trigger settings or actual device positions. Guest preview is a read-only local itinerary, not automatic guest distribution. A real session-authorized transport must be added later, with appropriate disclosure/permission. No external map tiles are bundled.
+
+## Synthetic demonstration and cue preflight (T04/P04-T04 follow-up)
+
+A sample route uses fictional coordinates and labels, no media; it is an editable draft, saved only on explicit action. Tests use generated PCM silence to verify asset binding/integrity and versions. Saved director previews validate pinned media before opening, and approval rechecks the exact route/version, stop/asset ID/hash and current prompt after asynchronous verification. The actual real program source is still unbound, so the UI explicitly reports playback unavailable. A verification result is not session publishing authorization or proof of live media. P01-T03/P03 native injection and remote proof remain unresolved. No APK/AAB/IPA.
+
+Source tests cover schema/round-trip, ordering, read-only historical revisions, stale/conflicting saves, corrupt/oversize/identity mismatch, WAV stream authorization and length, tamper/missing media, stale revision cue, narration-only suppression, guest privacy and widget editing.

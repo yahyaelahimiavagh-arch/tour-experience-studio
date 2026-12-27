@@ -17,7 +17,7 @@ class RouteScene {
     required this.longitude, required this.enterRadiusMeters,
     required this.exitRadiusMeters, this.priority = 0,
     this.dwellMs = 4000, this.cooldownMs = 60000, this.repeatable = false}) {
-    if (id.trim().isEmpty || assetId.trim().isEmpty ||
+    if (id.trim().isEmpty || (assetId?.trim().isEmpty ?? false) ||
         !latitude.isFinite || latitude.abs() > 90 ||
         !longitude.isFinite || longitude.abs() > 180 ||
         !enterRadiusMeters.isFinite || enterRadiusMeters <= 0 ||
@@ -26,7 +26,8 @@ class RouteScene {
       throw ArgumentError('Invalid route scene');
     }
   }
-  final String id, assetId;
+  final String id;
+  final String? assetId;
   final double latitude, longitude, enterRadiusMeters, exitRadiusMeters;
   final int priority, dwellMs, cooldownMs;
   final bool repeatable;
@@ -148,7 +149,7 @@ class SceneEngine {
         v.insideSince = fix.elapsedMs;
       }
       v.lastInside = fix.elapsedMs;
-      final eligible = !v.completed && !v.requiresExit &&
+      final eligible = scene.assetId != null && !v.completed && !v.requiresExit &&
           (v.handledAt == null || nowMs - v.handledAt! >= scene.cooldownMs) &&
           fix.elapsedMs - v.insideSince! >= scene.dwellMs;
       if (eligible) candidates.add(scene);
@@ -173,7 +174,9 @@ class SceneEngine {
   SceneSuggestion? selectManually(String sceneId, int nowMs) {
     if (!_advance(nowMs)) return null;
     for (final scene in scenes) {
-      if (scene.id == sceneId) return _pending = _suggest(scene, CueOrigin.manual);
+      if (scene.id == sceneId && scene.assetId != null) {
+        return _pending = _suggest(scene, CueOrigin.manual);
+      }
     }
     return null;
   }

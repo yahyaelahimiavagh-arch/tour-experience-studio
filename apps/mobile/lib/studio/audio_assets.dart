@@ -177,9 +177,28 @@ class AuthorizedAudioStore {
     required bool rightsConfirmed,
   }) async {
     if (!rightsConfirmed) throw StateError('Explicit rights confirmation is required');
+    return importWavStream(source: source.openRead, declaredLength: await source.length(),
+      title: title, rights: rights, rightsReference: rightsReference,
+      rightsConfirmed: rightsConfirmed);
+  }
+
+  /// Native file-selector integration streams only the user-picked file.
+  /// A lazy reader is invoked after explicit rights confirmation; length is
+  /// bounded while writing as well as before opening.
+  Future<AudioAsset> importWavStream({
+    required Stream<List<int>> Function() source,
+    required int declaredLength,
+    required String title,
+    required AssetRights rights,
+    required String rightsReference,
+    required bool rightsConfirmed,
+  }) async {
+    if (!rightsConfirmed) throw StateError('Explicit rights confirmation is required');
     final cleanTitle = _validatedText(title, 'title', 120);
     final reference = _validatedText(rightsReference, 'rights reference', 240);
-    if (await source.length() > maxAudioAssetBytes) throw const FormatException('Audio file too large');
+    if (declaredLength < 44 || declaredLength > maxAudioAssetBytes) {
+      throw const FormatException('Audio file size outside the supported range');
+    }
     await root.create(recursive: true);
     final id = _assetId();
     final target = _wav(id);
@@ -195,7 +214,7 @@ class AuthorizedAudioStore {
       var count = 0;
       final output = await stage.open(mode: FileMode.write);
       try {
-        await for (final chunk in source.openRead()) {
+        await for (final chunk in source()) {
           count += chunk.length;
           if (count > maxAudioAssetBytes) throw const FormatException('Audio file too large');
           await output.writeFrom(chunk);
@@ -204,6 +223,7 @@ class AuthorizedAudioStore {
       } finally {
         await output.close();
       }
+      if (count != declaredLength) throw const FormatException('Audio source length changed');
       final info = await inspectWav(stage);
       final asset = AudioAsset._(
         id: id, title: cleanTitle, rights: rights, rightsReference: reference,

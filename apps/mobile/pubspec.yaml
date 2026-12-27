@@ -15,6 +15,9 @@ dependencies:
   crypto: ^3.0.6
   # Foreground location candidate; source checks, no native runner yet.
   geolocator: 14.0.2
+  # App-private storage: already resolved in P04. Native file selection candidate.
+  path_provider: 2.1.7
+  file_selector: 1.0.3
 
 dev_dependencies:
   flutter_test:
