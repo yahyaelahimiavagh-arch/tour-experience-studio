@@ -42,6 +42,10 @@ class _AssetImportDialogState extends State<AssetImportDialog> {
         rightsConfirmed: _confirmed,
       );
       if (mounted) Navigator.pop<AudioAsset>(context, asset);
+    } on AudioLibraryFull {
+      if (mounted) setState(() {
+        _busy = false; _error = 'Local audio library is full. Remove unneeded copies in Manage local audio.';
+      });
     } catch (_) {
       if (mounted) setState(() {
         _busy = false; _error = 'Import failed. Use a 48 kHz mono PCM16 WAV (up to 32 MiB) and complete the rights fields.';
@@ -68,7 +72,7 @@ class _AssetImportDialogState extends State<AssetImportDialog> {
             onChanged: _busy ? null : (value) { if (value != null) setState(() => _rights = value); },
           ),
           TextField(controller: _rightsRef, enabled: !_busy,
-            decoration: const InputDecoration(labelText: 'Rights reference (private)')),
+            decoration: const InputDecoration(labelText: 'Rights reference (private)', helperText: 'Do not include names, credentials or documents.')),
           CheckboxListTile(contentPadding: EdgeInsets.zero, value: _confirmed,
             title: const Text('I confirm rights to the work, recording and use in this group tour.'),
             onChanged: _busy ? null : (value) => setState(() => _confirmed = value ?? false)),

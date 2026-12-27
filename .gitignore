@@ -26,3 +26,20 @@ secrets/
 private/
 *.log
 .DS_Store
+
+# Source-only pilot: private certificates and imported media never belong here
+*.pem
+*.key
+*.pfx
+google-services.json
+GoogleService-Info.plist
+*.wav
+*.mp3
+*.m4a
+*.aac
+*.flac
+*.ogg
+*.opus
+*.mp4
+*.mov
+*.mkv
