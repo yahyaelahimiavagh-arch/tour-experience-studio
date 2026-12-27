@@ -30,7 +30,9 @@ class FakePort implements ForegroundLocationPort {
   @override
   Future<ForegroundPermission> requestPermission() async {
     requests++;
-    return requestGate == null ? permission : requestGate!.future;
+    final gate = requestGate;
+    if (gate == null) return permission;
+    return await gate.future;
   }
   @override
   Stream<LocationReading> readings() { reads++; return positionEvents.stream; }

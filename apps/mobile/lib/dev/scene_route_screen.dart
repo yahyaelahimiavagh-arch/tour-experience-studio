@@ -1,5 +1,5 @@
-// ignore: deprecated_member_use
 import 'dart:async';
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import '../domain.dart';
 import '../location/director_location_controller.dart';
