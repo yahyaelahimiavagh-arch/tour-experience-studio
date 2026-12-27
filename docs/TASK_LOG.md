@@ -118,9 +118,11 @@ PR #8 merged at `99e24a8b7c700f7cf8daa883c6b9a147cab68c91`. Final CI run 5213123
 
 | Task | Status | Evidence / remaining verification |
 |---|---|---|
-| P07-T01 | Source implemented; CI pending | Director-only gathering point and announcement, exact acknowledgment, guest-only status DTO, bounded text and expiry. Real tour delivery/native usability pending. |
-| P07-T02 | Source implemented; CI pending | Director allow switch + guest explicit foreground consent, approximate latest-only GPS, monotonic consent/revoke, disconnect/expiry, private director list and approximate distance; physical GPS/revocation and map integration pending. |
-| P07-T03 | Source implemented; CI pending | Bounded one pending text question per guest, cooldown, private reply/dismiss/withdraw and role isolation; real session test pending. |
-| P07-T04 | Partial | Coordination panel labels EN/TR/FA/AR, RTL, accessible native controls/live region; other screens/localization persistence/device accessibility remain open. |
+| P07-T01 | Source checks passed; device pending | Director-only gathering point and announcement, exact acknowledgment, guest-only status DTO, bounded text and expiry. Real tour delivery/native usability pending. |
+| P07-T02 | Source checks passed; device pending | Director allow switch + guest explicit foreground consent, approximate latest-only GPS, monotonic consent/revoke, disconnect/expiry, private director list and approximate distance; physical GPS/revocation and map integration pending. |
+| P07-T03 | Source checks passed; device pending | Bounded one pending text question per guest, cooldown, private reply/dismiss/withdraw and role isolation; real session test pending. |
+| P07-T04 | Partial | Coordination panel labels EN/TR/FA/AR, RTL, accessible native controls/live region; enlarged-text/RTL widget test passed; other screens/localization persistence/device accessibility remain open. |
 
 P07 first source gate only; no user coordinates/records committed, no paid services, no APK/AAB/IPA. Existing trusted LAN development boundary persists. P01/P03 actual mic + soundtrack mix injection and native performance/device gates remain open.
+
+PR #9 merged at `8ba41441d872a320ef5c83dfb834015610d09830`. Final CI run 52132792839 passed: Flutter analyzer no issues, 71 Dart tests passed (10 new authority, real loopback HTTP with fake audio, location consent/lifecycle/filter/revoke race and enlarged-text RTL widget tests), Android read-only capture host test and C++ mixer tests passed. The preceding Material compatibility annotation and unused-import warnings were corrected. No physical GPS, background/permission behavior, screen reader, real traveler network or real map measured. T04 app-wide localization remains partial. Next: P08 online transport source while carrying forward P01/P03 and P07 unfinished physical/integration gates. No APK/AAB/IPA.
