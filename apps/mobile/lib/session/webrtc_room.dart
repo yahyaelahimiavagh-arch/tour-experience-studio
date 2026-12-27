@@ -5,50 +5,12 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../domain.dart';
 import '../media/lan_signaling.dart';
+import '../media/local_rtc_peer.dart';
+import '../visual/webrtc_visual_media.dart';
+import '../visual/visual_room.dart';
 import 'lan_room_protocol.dart';
 import 'room_authority.dart';
 import 'sdp_policy.dart';
-
-ConnectionStatus _rtcStatus(RTCPeerConnectionState state) {
-  final name = state.name.toLowerCase();
-  if (name.endsWith('disconnected')) return ConnectionStatus.reconnecting;
-  if (name.endsWith('connected')) return ConnectionStatus.connected;
-  if (name.endsWith('connecting')) return ConnectionStatus.connecting;
-  if (name.endsWith('failed')) return ConnectionStatus.failed;
-  if (name.endsWith('closed')) return ConnectionStatus.disconnected;
-  return ConnectionStatus.connecting;
-}
-
-Future<RTCPeerConnection> _createLocalPeer() => createPeerConnection(<String, dynamic>{
-  'iceServers': <Map<String, dynamic>>[],
-  'sdpSemantics': 'unified-plan',
-});
-
-Future<String> _localSdp(RTCPeerConnection peer, RTCSessionDescription description) async {
-  final complete = Completer<void>();
-  peer.onIceGatheringState = (state) {
-    if (state == RTCIceGatheringState.RTCIceGatheringStateComplete && !complete.isCompleted) {
-      complete.complete();
-    }
-  };
-  try {
-    await peer.setLocalDescription(description);
-    if (peer.iceGatheringState == RTCIceGatheringState.RTCIceGatheringStateComplete &&
-        !complete.isCompleted) complete.complete();
-    await complete.future.timeout(const Duration(seconds: 15));
-    final sdp = (await peer.getLocalDescription())?.sdp;
-    if (sdp == null || sdp.isEmpty) throw StateError('Missing local SDP');
-    return sdp;
-  } finally {
-    peer.onIceGatheringState = null;
-  }
-}
-
-Future<void> _disposePeer(RTCPeerConnection peer) async {
-  peer.onConnectionState = null;
-  peer.onTrack = null;
-  try { await peer.close(); } finally { await peer.dispose(); }
-}
 
 /// One explicitly captured microphone, a separate outbound peer for each
 /// guest. No music is injected and no guest publishes a microphone/camera.
@@ -86,13 +48,13 @@ class WebRtcRoomHostMedia implements RoomHostMedia {
     RTCPeerConnection? connection;
     var registered = false;
     try {
-      connection = await _createLocalPeer();
+      connection = await createLocalPeer();
       final current = connection;
       if (_closed || !_pending.contains(memberId)) throw StateError('Invitation revoked');
       _peers[memberId] = current;
       registered = true;
       current.onConnectionState = (state) {
-        if (_peers[memberId] == current && !_closed) onConnection(_rtcStatus(state));
+        if (_peers[memberId] == current && !_closed) onConnection(rtcStatus(state));
       };
       current.onTrack = (event) {
         // Defense in depth: never enable unexpected inbound media on host.
@@ -107,16 +69,16 @@ class WebRtcRoomHostMedia implements RoomHostMedia {
           ),
         );
       }
-      final offer = await _localSdp(current, await current.createOffer(<String, dynamic>{}));
+      final offer = await localSdp(current, await current.createOffer(<String, dynamic>{}));
       if (_closed || _peers[memberId] != current) throw StateError('Invitation revoked');
       return offer;
     } on Object {
       final ownedPeer = _peers.remove(memberId);
       if (ownedPeer != null) {
-        await _disposePeer(ownedPeer);
+        await disposePeer(ownedPeer);
       } else if (connection != null && !registered) {
         // Creation finished after a concurrent revoke or close.
-        await _disposePeer(connection);
+        await disposePeer(connection);
       }
       rethrow;
     } finally {
@@ -136,7 +98,7 @@ class WebRtcRoomHostMedia implements RoomHostMedia {
   Future<void> remove(String memberId) async {
     _pending.remove(memberId);
     final peer = _peers.remove(memberId);
-    if (peer != null) await _disposePeer(peer);
+    if (peer != null) await disposePeer(peer);
   }
 
   @override
@@ -148,7 +110,7 @@ class WebRtcRoomHostMedia implements RoomHostMedia {
     final peers = _peers.values.toList(growable: false);
     _peers.clear();
     for (final peer in peers) {
-      try { await _disposePeer(peer); } on Object { /* Continue disposing. */ }
+      try { await disposePeer(peer); } on Object { /* Continue disposing. */ }
     }
     try {
       for (final track in _microphone.getTracks()) { await track.stop(); }
@@ -159,25 +121,31 @@ class WebRtcRoomHostMedia implements RoomHostMedia {
 }
 
 class LanRoomHost {
-  LanRoomHost._(this.server, this.media);
+  LanRoomHost._(this.server, this.media, this.visualMedia);
   final LanRoomServer server;
   final WebRtcRoomHostMedia media;
+  final WebRtcVisualHostMedia? visualMedia;
+  VisualRoom? get visual => server.visual;
+  String issueCameraInvitation() => server.issueCameraInvitation();
 
   static Future<LanRoomHost> start(
     InternetAddress address, {
     required void Function() onChange,
     int capacity = 5,
+    bool enableVisual = false,
   }) async {
     if (!isLanIpv4(address)) throw const FormatException('Private IPv4 required');
     final authority = RoomAuthority(capacity: capacity);
     final media = await WebRtcRoomHostMedia.capture();
+    final visualMedia = enableVisual ? WebRtcVisualHostMedia() : null;
     try {
       final server = await LanRoomServer.start(
         address: address, authority: authority, media: media, onChange: onChange,
+        visualMedia: visualMedia,
       );
-      return LanRoomHost._(server, media);
+      return LanRoomHost._(server, media, visualMedia);
     } on Object {
-      await media.close();
+      try { await visualMedia?.close(); } finally { await media.close(); }
       rethrow;
     }
   }
@@ -213,6 +181,11 @@ class LanRoomGuest {
   bool _statusUnavailable = false;
   ConnectionStatus _connection = ConnectionStatus.connecting;
   RoomRemoteStatus? _remote;
+  GuestVideoReceiver? _video;
+  bool get videoActive => _video != null && !_video!.closed;
+  MediaStream? get videoStream => _video?.stream;
+  bool get videoAllowed => !_closed && _connection == ConnectionStatus.connected &&
+      (_remote?.videoSelected ?? false) && !_statusUnavailable;
 
   ConnectionStatus get connection => _connection;
   RoomRemoteStatus? get remote => _remote;
@@ -228,11 +201,12 @@ class LanRoomGuest {
     try {
       final result = await client.join();
       credentials = result.credentials;
-      peer = await _createLocalPeer();
+      peer = await createLocalPeer();
       final guest = LanRoomGuest._(client, credentials, peer, onChange);
       peer.onConnectionState = (state) {
         if (guest._closed) return;
-        guest._connection = _rtcStatus(state);
+        guest._connection = rtcStatus(state);
+        if (guest._connection != ConnectionStatus.connected) unawaited(guest.stopVideo());
         onChange();
       };
       peer.onTrack = (event) {
@@ -242,7 +216,7 @@ class LanRoomGuest {
         onChange();
       };
       await peer.setRemoteDescription(RTCSessionDescription(result.offer, 'offer'));
-      final answer = await _localSdp(peer, await peer.createAnswer(<String, dynamic>{}));
+      final answer = await localSdp(peer, await peer.createAnswer(<String, dynamic>{}));
       await client.answer(credentials, answer);
       guest._heartbeat = Timer.periodic(const Duration(seconds: 8), (_) {
         unawaited(guest.refresh());
@@ -254,7 +228,7 @@ class LanRoomGuest {
         if (credentials != null) await client.leave(credentials).timeout(const Duration(seconds: 3));
       } on Object { /* A dead host cannot revoke remotely; lease expires. */ }
       client.close();
-      if (peer != null) await _disposePeer(peer);
+      if (peer != null) await disposePeer(peer);
       rethrow;
     }
   }
@@ -267,16 +241,50 @@ class LanRoomGuest {
       if (!_closed) {
         _remote = status;
         _statusUnavailable = false;
+        final video = _video;
+        if (video != null && (!status.videoSelected ||
+            (video.epoch != null && video.epoch != status.videoEpoch))) {
+          unawaited(stopVideo());
+        }
       }
     } on Object {
       if (!_closed) {
         _statusUnavailable = true;
         _remote = null;
+        unawaited(stopVideo());
       }
     } finally {
       _polling = false;
       if (!_closed) _onChange();
     }
+  }
+
+  Future<void> startVideo() async {
+    if (!videoAllowed || videoActive) throw StateError('Video unavailable');
+    late final GuestVideoReceiver receiver;
+    receiver = GuestVideoReceiver(_client, credentials, () {
+      if (_video == receiver && receiver.closed) _video = null;
+      if (!_closed) _onChange();
+    });
+    _video = receiver;
+    _onChange();
+    try {
+      await receiver.open();
+      if (!videoAllowed || (receiver.epoch != null && receiver.epoch != _remote?.videoEpoch)) {
+        await receiver.close();
+      }
+    } catch (_) {
+      if (_video == receiver) _video = null;
+      if (!_closed) _onChange();
+      rethrow;
+    }
+  }
+
+  Future<void> stopVideo() async {
+    final video = _video;
+    _video = null;
+    if (!_closed) _onChange();
+    try { await video?.close(); } catch (_) { /* Never break guide audio. */ }
   }
 
   void setMuted(bool muted) {
@@ -292,13 +300,15 @@ class LanRoomGuest {
     if (_closed) return;
     _closed = true;
     _heartbeat?.cancel();
+    final videoClose = stopVideo();
     for (final track in _remoteTracks) { track.enabled = false; }
     try {
-      await _disposePeer(_peer);
+      await disposePeer(_peer);
     } finally {
       try {
         await _client.leave(credentials).timeout(const Duration(seconds: 3));
       } on Object { /* The short membership lease is the fallback. */ }
+      await videoClose;
       _client.close();
     }
   }

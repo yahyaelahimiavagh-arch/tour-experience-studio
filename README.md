@@ -57,3 +57,7 @@ See [location-aware scene rules](docs/architecture/p04-scene-engine.md). A deter
 ## P05 route preparation
 
 See [the route preparation and local revision contract](docs/architecture/p05-route-preparation.md). The opt-in editor prepares ordered stops, local authorized WAV references, trigger settings, immutable revisions and a guest itinerary. Real Android/iOS file selection, persistent device behavior and on-air soundtrack integration remain unverified.
+
+## P06 visual studio
+
+See [selected assistant camera source architecture](docs/architecture/p06-visual-studio.md). The opt-in trusted-LAN visual room adds distinct camera invitations and director approval, separate direct video-only WebRTC peers, revocable viewer tickets and voice-priority fallback. Physical capture/transport/rendering, adaptive bitrate, secure production signaling and still-image source switching remain pending.

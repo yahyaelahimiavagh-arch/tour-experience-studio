@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import '../domain.dart';
 import '../media/lan_signaling.dart';
 import 'room_authority.dart';
+import '../visual/visual_room.dart';
 
 const _protocol = 1;
 const _maxPayload = 96 * 1024;
@@ -33,6 +34,22 @@ class RoomInvite {
 
   @override
   String toString() => endpoint.replace(path: '/room', fragment: token).toString();
+}
+
+/// Separate single-use contributor invitation. The ordinary guest QR never
+/// grants camera publishing permission.
+class CameraInvite {
+  const CameraInvite._(this.endpoint, this.token);
+  final Uri endpoint;
+  final String token;
+  static CameraInvite parse(String raw, {bool allowLoopback = false}) {
+    final uri = Uri.parse(raw.trim());
+    if (uri.path != '/camera') throw const FormatException('Invalid assistant invitation');
+    final parsed = RoomInvite.parse(uri.replace(path: '/room').toString(), allowLoopback: allowLoopback);
+    return CameraInvite._(parsed.endpoint, parsed.token);
+  }
+  @override
+  String toString() => endpoint.replace(path: '/camera', fragment: token).toString();
 }
 
 bool _hexToken(String value) => RegExp(r'^[a-f0-9]{32}$').hasMatch(value);
@@ -78,13 +95,15 @@ abstract interface class RoomHostMedia {
 }
 
 /// Local-only HTTP control plane. This is NOT suitable for untrusted networks.
-/// All remote members subscribe as guests; no publishing/admin endpoint exists.
+/// Guest audio protocol remains receive-only. Optional separately authorized
+/// video extension has no remote director/admin endpoint.
 class LanRoomServer {
-  LanRoomServer._(this._http, this.authority, this.media, this.invite, this._onChange);
+  LanRoomServer._(this._http, this.authority, this.media, this.invite, this._onChange, this.visual);
   final HttpServer _http;
   final RoomAuthority authority;
   final RoomHostMedia media;
   final RoomInvite invite;
+  final VisualRoom? visual;
   final void Function() _onChange;
   Timer? _sweep;
   bool _closed = false;
@@ -95,6 +114,7 @@ class LanRoomServer {
     required RoomHostMedia media,
     required void Function() onChange,
     bool allowLoopback = false,
+    VisualHostMedia? visualMedia,
   }) async {
     if (!isLanIpv4(address, allowLoopback: allowLoopback)) {
       throw const FormatException('Private IPv4 required');
@@ -104,7 +124,8 @@ class LanRoomServer {
       Uri(scheme: 'http', host: address.address, port: http.port),
       authority.invitation,
     );
-    final server = LanRoomServer._(http, authority, media, invite, onChange);
+    final visual = visualMedia == null ? null : VisualRoom(room: authority, media: visualMedia, onChange: onChange);
+    final server = LanRoomServer._(http, authority, media, invite, onChange, visual);
     http.listen((request) => unawaited(server._handle(request)));
     server._sweep = Timer.periodic(const Duration(seconds: 5), (_) {
       unawaited(server._expire());
@@ -112,9 +133,18 @@ class LanRoomServer {
     return server;
   }
 
+  String issueCameraInvitation() {
+    final extension = visual;
+    if (extension == null) throw const RoomFault(404, 'visual_disabled');
+    return CameraInvite._(invite.endpoint, extension.issueInvitation()).toString();
+  }
+
   Future<void> _remove(String id) async {
     authority.remove(id);
+    // Invalidate optional video without delaying audio peer removal.
+    final removeVideo = visual?.removeGuest(id);
     try { await media.remove(id); } on Object { /* Best-effort peer disposal. */ }
+    await removeVideo;
     _onChange();
   }
 
@@ -123,6 +153,7 @@ class LanRoomServer {
     for (final id in authority.expire()) {
       await _remove(id);
     }
+    await visual?.expire();
   }
 
   Future<Map<String, dynamic>> _join(HttpRequest request) async {
@@ -135,6 +166,10 @@ class LanRoomServer {
     try {
       final offer = await media.offer(credentials.memberId, (state) {
         authority.setConnection(credentials.memberId, state);
+        if (state != ConnectionStatus.connected) {
+          final extension = visual;
+          if (extension != null) unawaited(extension.removeGuest(credentials.memberId));
+        }
         _onChange();
       }).timeout(_requestTimeout);
       if (!authority.contains(credentials.memberId)) {
@@ -163,6 +198,8 @@ class LanRoomServer {
         'answered': view.answered,
         'hostMuted': authority.muted,
         'guestCount': authority.guests.length,
+        'videoSelected': visual?.selected ?? false,
+        'videoEpoch': visual?.epoch ?? 0,
       };
     }
     if (action == 'leave' && request.method == 'POST') {
@@ -189,6 +226,69 @@ class LanRoomServer {
     throw const RoomFault(404, 'unknown_action');
   }
 
+  Future<Map<String, dynamic>> _visualRequest(HttpRequest request, List<String> path) async {
+    final extension = visual;
+    if (extension == null) throw const RoomFault(404, 'visual_disabled');
+    final token = _bearer(request);
+    if (request.method == 'POST' && request.uri.path == '/v1/camera/request') {
+      final body = await _jsonBody(request);
+      if (body['version'] != _protocol || body['role'] != SessionRole.contributor.name) {
+        throw const RoomFault(403, 'contributor_required');
+      }
+      final credentials = extension.request(token);
+      return {'sessionId': credentials.sessionId, 'sourceId': credentials.sourceId, 'sourceToken': credentials.token};
+    }
+    if (path.length != 4 || !_hexToken(path[2])) throw const RoomFault(404, 'unknown_visual_endpoint');
+    final id = path[2], action = path[3];
+    if (path[1] == 'camera') {
+      final status = extension.status(id, token); // Authenticate before consuming SDP.
+      if (action == 'status' && request.method == 'GET') {
+        return {'sessionId': authority.sessionId, 'sourceId': status.sourceId,
+          'state': status.state.name, 'selected': status.selected,
+          'jobs': [for (final job in status.jobs) {'id': job.id, 'offerRequired': job.offerRequired, 'answer': job.answer}]};
+      }
+      if (action == 'publish' && request.method == 'POST') {
+        final body = await _jsonBody(request);
+        return {'answer': _sdp(await extension.publish(id, token, _sdp(body['offer'])))};
+      }
+      if ((action == 'offer' || action == 'drop') && request.method == 'POST') {
+        final body = await _jsonBody(request);
+        final sub = _id(body['subscriptionId']);
+        if (action == 'offer') {
+          extension.cameraOffer(id, token, sub, _sdp(body['offer']));
+        } else {
+          extension.cameraDrop(id, token, sub);
+        }
+        return {'accepted': true};
+      }
+      if (action == 'leave' && request.method == 'POST') {
+        await extension.leaveCamera(id, token);
+        return {'left': true};
+      }
+    } else if (path[1] == 'visual' && request.method == 'POST') {
+      authority.heartbeat(id, token); // No guest-to-contributor credential interchange.
+      if (action == 'offer') {
+        final result = extension.requestVideo(id, token);
+        return {'subscriptionId': result.id, 'epoch': result.epoch};
+      }
+      if (action == 'status' || action == 'answer' || action == 'leave') {
+        final body = await _jsonBody(request);
+        final sub = _id(body['subscriptionId']);
+        if (action == 'status') {
+          final result = extension.guestStatus(id, token, sub);
+          return {'subscriptionId': result.id, 'epoch': result.epoch, 'offer': result.sdp};
+        }
+        if (action == 'answer') {
+          extension.guestAnswer(id, token, sub, _sdp(body['answer']));
+          return {'accepted': true};
+        }
+        await extension.guestLeave(id, token, sub);
+        return {'left': true};
+      }
+    }
+    throw const RoomFault(404, 'unknown_visual_endpoint');
+  }
+
   Future<void> _handle(HttpRequest request) async {
     final response = request.response;
     response.headers.contentType = ContentType.json;
@@ -204,6 +304,8 @@ class LanRoomServer {
       } else if (path.length == 4 && path[0] == 'v1' && path[1] == 'members' &&
           _hexToken(path[2])) {
         result = await _member(request, path[2], path[3]);
+      } else if (path.length >= 2 && path[0] == 'v1' && (path[1] == 'camera' || path[1] == 'visual')) {
+        result = await _visualRequest(request, path);
       } else {
         throw const RoomFault(404, 'unknown_endpoint');
       }
@@ -233,9 +335,11 @@ class LanRoomServer {
     try {
       await _http.close(force: true);
     } finally {
-      for (final id in ids) { await _remove(id); }
-      await media.close();
-      _onChange();
+      try { await visual?.close(); } finally {
+        for (final id in ids) { await _remove(id); }
+        await media.close();
+        _onChange();
+      }
     }
   }
 }
@@ -249,12 +353,14 @@ class RoomJoinResult {
 class RoomRemoteStatus {
   const RoomRemoteStatus({
     required this.connection, required this.answered, required this.hostMuted,
-    required this.guestCount,
+    required this.guestCount, this.videoSelected = false, this.videoEpoch = 0,
   });
   final ConnectionStatus connection;
   final bool answered;
   final bool hostMuted;
   final int guestCount;
+  final bool videoSelected;
+  final int videoEpoch;
 }
 
 class LanRoomClient {
@@ -266,9 +372,9 @@ class LanRoomClient {
   final HttpClient _http = HttpClient();
 
   Future<Map<String, dynamic>> _request(String method, String path, String token,
-      [Map<String, dynamic>? body]) async {
+      [Map<String, dynamic>? body, Duration timeout = _requestTimeout]) async {
     final request = await _http.openUrl(method, invite.endpoint.replace(path: path))
-        .timeout(_requestTimeout);
+        .timeout(timeout);
     request.followRedirects = false;
     request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
     if (body != null) {
@@ -280,13 +386,13 @@ class LanRoomClient {
       request.headers.contentType = ContentType.json;
       request.add(bytes);
     }
-    final response = await request.close().timeout(_requestTimeout);
+    final response = await request.close().timeout(timeout);
     if (response.statusCode != HttpStatus.ok) {
       final status = response.statusCode;
-      await response.drain<void>().timeout(_requestTimeout);
+      await response.drain<void>().timeout(timeout);
       throw RoomFault(status, 'request_rejected');
     }
-    return _jsonBody(response);
+    return _jsonBody(response).timeout(timeout);
   }
 
   Future<RoomJoinResult> join() async {
@@ -312,7 +418,9 @@ class LanRoomClient {
   Future<RoomRemoteStatus> status(GuestCredentials member) async {
     final result = await _request('GET', '/v1/members/${member.memberId}/status', member.token);
     if (result['sessionId'] != member.sessionId || result['answered'] is! bool ||
-        result['hostMuted'] is! bool || result['guestCount'] is! int) {
+        result['hostMuted'] is! bool || result['guestCount'] is! int ||
+        (result['videoSelected'] != null && result['videoSelected'] is! bool) ||
+        (result['videoEpoch'] != null && result['videoEpoch'] is! int)) {
       throw const FormatException('Invalid status');
     }
     final remote = ConnectionStatus.values.where((state) => state.name == result['connection']);
@@ -320,6 +428,8 @@ class LanRoomClient {
     return RoomRemoteStatus(
       connection: remote.first, answered: result['answered'] as bool,
       hostMuted: result['hostMuted'] as bool, guestCount: result['guestCount'] as int,
+      videoSelected: result['videoSelected'] as bool? ?? false,
+      videoEpoch: result['videoEpoch'] as int? ?? 0,
     );
   }
 
@@ -327,5 +437,82 @@ class LanRoomClient {
     await _request('POST', '/v1/members/${member.memberId}/leave', member.token);
   }
 
+  Future<VideoSubscriptionTicket> videoOffer(GuestCredentials member) async {
+    final result = await _request('POST', '/v1/visual/${member.memberId}/offer', member.token);
+    final epoch = result['epoch'];
+    if (epoch is! int || epoch < 1) throw const FormatException('Invalid video epoch');
+    return VideoSubscriptionTicket(_id(result['subscriptionId']), epoch);
+  }
+  Future<VideoSubscriptionOffer> videoStatus(GuestCredentials member, String subscriptionId) async {
+    final result = await _request('POST', '/v1/visual/${member.memberId}/status', member.token,
+      {'subscriptionId': subscriptionId}, const Duration(seconds: 5));
+    final epoch = result['epoch'];
+    if (epoch is! int || _id(result['subscriptionId']) != subscriptionId) {
+      throw const FormatException('Invalid video status');
+    }
+    return VideoSubscriptionOffer(subscriptionId, epoch,
+      result['offer'] == null ? null : _sdp(result['offer']));
+  }
+  Future<void> videoAnswer(GuestCredentials member, String subscriptionId, String answer) async {
+    final result = await _request('POST', '/v1/visual/${member.memberId}/answer', member.token,
+      {'subscriptionId': subscriptionId, 'answer': _sdp(answer)});
+    if (result['accepted'] != true) throw const FormatException('Video answer rejected');
+  }
+  Future<void> videoLeave(GuestCredentials member, String subscriptionId) async {
+    await _request('POST', '/v1/visual/${member.memberId}/leave', member.token,
+      {'subscriptionId': subscriptionId}, const Duration(seconds: 5));
+  }
+
   void close() => _http.close(force: true);
+}
+
+
+class CameraClient {
+  CameraClient(CameraInvite invite) : _client = LanRoomClient(RoomInvite._(invite.endpoint, invite.token));
+  final LanRoomClient _client;
+  Future<CameraCredentials> request() async {
+    final result = await _client._request('POST', '/v1/camera/request', _client.invite.token,
+      {'version': _protocol, 'role': SessionRole.contributor.name});
+    return CameraCredentials(sessionId: _id(result['sessionId']), sourceId: _id(result['sourceId']),
+      token: _id(result['sourceToken']));
+  }
+  Future<CameraView> status(CameraCredentials credentials) async {
+    final result = await _client._request('GET', '/v1/camera/${credentials.sourceId}/status',
+      credentials.token, null, const Duration(seconds: 5));
+    if (result['sessionId'] != credentials.sessionId || result['sourceId'] != credentials.sourceId ||
+        result['selected'] is! bool) throw const FormatException('Invalid camera status');
+    final states = CameraState.values.where((s) => s.name == result['state']);
+    if (states.isEmpty) throw const FormatException('Invalid camera state');
+    final rawJobs = result['jobs'];
+    if (rawJobs is! List<dynamic> || rawJobs.length > 2) throw const FormatException('Invalid camera jobs');
+    final jobs = <CameraVideoJob>[];
+    for (final raw in rawJobs) {
+      if (raw is! Map<String, dynamic> || raw['offerRequired'] is! bool) {
+        throw const FormatException('Invalid camera job');
+      }
+      jobs.add(CameraVideoJob(_id(raw['id']), raw['offerRequired'] as bool,
+        raw['answer'] == null ? null : _sdp(raw['answer'])));
+    }
+    if (jobs.map((job) => job.id).toSet().length != jobs.length) throw const FormatException('Duplicate camera job');
+    return CameraView(credentials.sourceId, states.first, result['selected'] as bool, jobs: List.unmodifiable(jobs));
+  }
+  Future<String> publish(CameraCredentials credentials, String offer) async {
+    final result = await _client._request('POST', '/v1/camera/${credentials.sourceId}/publish',
+      credentials.token, {'offer': _sdp(offer)});
+    return _sdp(result['answer']);
+  }
+  Future<void> offerGuest(CameraCredentials credentials, String subscriptionId, String offer) async {
+    final result = await _client._request('POST', '/v1/camera/${credentials.sourceId}/offer',
+      credentials.token, {'subscriptionId': subscriptionId, 'offer': _sdp(offer)});
+    if (result['accepted'] != true) throw const FormatException('Video offer rejected');
+  }
+  Future<void> dropGuest(CameraCredentials credentials, String subscriptionId) async {
+    await _client._request('POST', '/v1/camera/${credentials.sourceId}/drop',
+      credentials.token, {'subscriptionId': subscriptionId}, const Duration(seconds: 5));
+  }
+  Future<void> leave(CameraCredentials credentials) async {
+    await _client._request('POST', '/v1/camera/${credentials.sourceId}/leave',
+      credentials.token, null, const Duration(seconds: 5));
+  }
+  void close() => _client.close();
 }

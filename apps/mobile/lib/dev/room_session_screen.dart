@@ -7,17 +7,25 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../media/lan_signaling.dart';
 import '../session/webrtc_room.dart';
+import '../visual/camera_contributor.dart';
+import '../visual/visual_room.dart';
+import 'video_panel.dart';
 
 /// Explicit opt-in test UI. It is not a production authentication boundary.
 class RoomSessionScreen extends StatefulWidget {
-  const RoomSessionScreen({super.key});
+  const RoomSessionScreen({super.key, this.enableVisual = false});
+  final bool enableVisual;
   @override
   State<RoomSessionScreen> createState() => _RoomSessionScreenState();
 }
 
-class _RoomSessionScreenState extends State<RoomSessionScreen> {
+class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindingObserver {
   final _address = TextEditingController();
   final _invitation = TextEditingController();
+  final _assistantInvite = TextEditingController();
+  CameraContributor? _assistant;
+  String? _cameraInvitation;
+  bool _foreground = true;
   LanRoomHost? _host;
   LanRoomGuest? _guest;
   bool _busy = false;
@@ -27,6 +35,7 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_findInterfaces());
   }
 
@@ -57,7 +66,8 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> {
     }
     setState(() { _busy = true; _message = null; });
     try {
-      final host = await LanRoomHost.start(address, onChange: _changed);
+      final host = await LanRoomHost.start(address, onChange: _changed,
+        enableVisual: widget.enableVisual);
       if (!mounted) { await host.close(); return; }
       setState(() => _host = host);
     } on Object {
@@ -86,27 +96,67 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> {
     }
   }
 
+  Future<void> _requestCamera() async {
+    if (_busy || !_foreground) return;
+    setState(() { _busy = true; _message = null; });
+    try {
+      final assistant = await CameraContributor.request(_assistantInvite.text, onChange: _changed);
+      if (!mounted || !_foreground) { await assistant.close(); return; }
+      setState(() => _assistant = assistant);
+    } catch (_) {
+      if (mounted) setState(() => _message = 'Assistant invitation unavailable.');
+    } finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  Future<void> _visualAction(FutureOr<void> Function() action) async {
+    if (_busy) return;
+    setState(() { _busy = true; _message = null; });
+    try { await action(); }
+    catch (_) { if (mounted) setState(() => _message = 'Video action unavailable. Guide audio is independent.'); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    final assistant = _assistant;
+    if (assistant != null) {
+      assistant.setForeground(_foreground, permissionDialogPossible: state == AppLifecycleState.inactive);
+    }
+    if (!_foreground) {
+      final guest = _guest;
+      if (guest != null) unawaited(guest.stopVideo());
+      final visual = _host?.visual;
+      if (visual != null) unawaited(visual.pauseVideo());
+    }
+  }
+
   Future<void> _stop() async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
       await _host?.close();
       await _guest?.close();
+      await _assistant?.close();
     } finally {
       if (mounted) {
-        setState(() { _host = null; _guest = null; _busy = false; _message = 'Session stopped.'; });
+        setState(() { _host = null; _guest = null; _assistant = null; _cameraInvitation = null; _busy = false; _message = 'Session stopped.'; });
       }
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     final host = _host;
     final guest = _guest;
+    final assistant = _assistant;
+    if (assistant != null) unawaited(assistant.close());
     if (host != null) unawaited(host.close());
     if (guest != null) unawaited(guest.close());
     _address.dispose();
     _invitation.dispose();
+    _assistantInvite.dispose();
     super.dispose();
   }
 
@@ -114,8 +164,14 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> {
   Widget build(BuildContext context) {
     final host = _host;
     final guest = _guest;
+    final assistant = _assistant;
+    final visual = host?.visual;
+    final camera = visual?.camera;
+    final cameraStream = camera == null ? null : host?.visualMedia?.preview(camera.sourceId);
+    final guestStream = guest?.videoStream;
+    final assistantStream = assistant?.preview;
     return Scaffold(
-      appBar: AppBar(title: const Text('Local tour room')),
+      appBar: AppBar(title: Text(widget.enableVisual ? 'Visual tour studio' : 'Local tour room')),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
@@ -123,7 +179,7 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> {
           if (_message != null) Padding(
             padding: const EdgeInsets.symmetric(vertical: 12), child: Text(_message!),
           ),
-          if (host == null && guest == null) ...[
+          if (host == null && guest == null && assistant == null) ...[
             const SizedBox(height: 16),
             TextField(controller: _address,
               decoration: const InputDecoration(labelText: 'Guide private IPv4')),
@@ -141,6 +197,13 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> {
               decoration: const InputDecoration(labelText: 'Paste room invitation')),
             FilledButton(onPressed: _busy ? null : () => _join(),
               child: const Text('Join as guest')),
+            if (widget.enableVisual) ...[
+              const Divider(height: 32),
+              TextField(controller: _assistantInvite,
+                decoration: const InputDecoration(labelText: 'Paste assistant invitation')),
+              OutlinedButton(onPressed: _busy ? null : _requestCamera,
+                child: const Text('Request camera access')),
+            ],
           ],
           if (host != null) ...[
             const SizedBox(height: 16),
@@ -158,6 +221,46 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> {
               host.setMuted(!host.muted); _changed();
             }, child: Text(host.muted ? 'Unmute microphone' : 'Mute microphone')),
           ],
+          if (visual != null) ...[
+            const Divider(height: 32),
+            Text('Assistant camera', style: Theme.of(context).textTheme.titleLarge),
+            if (camera == null) ...[
+              OutlinedButton(onPressed: _busy ? null : () => _visualAction(() {
+                _cameraInvitation = host!.issueCameraInvitation();
+              }), child: const Text('Create assistant invitation')),
+              if (_cameraInvitation != null && visual.invitation != null)
+                SelectableText(_cameraInvitation!),
+            ],
+            if (camera != null) ...[
+              Text('Camera: ${camera.state.name}${camera.selected ? ' · selected' : ''}'),
+              if (camera.state == CameraState.requested)
+                FilledButton(onPressed: _busy ? null : () => _visualAction(() => visual.approve(camera.sourceId)),
+                  child: const Text('Approve assistant')),
+              if (cameraStream != null) VideoPanel(stream: cameraStream),
+              if (camera.state == CameraState.available && !camera.selected)
+                FilledButton(onPressed: _busy ? null : () => _visualAction(() => visual.select(camera.sourceId)),
+                  child: const Text('Select camera for guests')),
+              if (camera.selected)
+                OutlinedButton(onPressed: _busy ? null : () => _visualAction(visual.pauseVideo),
+                  child: const Text('Voice only · pause video')),
+              OutlinedButton(onPressed: _busy ? null : () => _visualAction(() => visual.revoke(camera.sourceId)),
+                child: const Text('Revoke camera')),
+              Text('Video viewers: ${visual.subscribers} / ${visual.videoCapacity} (test limit)'),
+            ],
+          ],
+          if (assistant != null) ...[
+            Text(assistant.closed ? 'Camera access ended' : 'Assistant: ${assistant.status?.state.name ?? 'waiting'}'),
+            const Text('No microphone or recording. Camera starts only on your action.'),
+            if (assistantStream != null) VideoPanel(stream: assistantStream),
+            FilledButton(onPressed: !_busy && assistant.canPreview
+                ? () => _visualAction(assistant.startPreview) : null,
+              child: const Text('Open private camera preview')),
+            FilledButton(onPressed: !_busy && assistant.canPublish
+                ? () => _visualAction(assistant.publish) : null,
+              child: const Text('Send camera to director')),
+            if (assistant.published)
+              Text(assistant.status?.selected == true ? 'Camera selected for guests' : 'Camera sent to director · not selected'),
+          ],
           if (guest != null) ...[
             const SizedBox(height: 16),
             Text('Connection: ${guest.connection.name}'),
@@ -168,12 +271,20 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> {
               Text(guest.remote!.hostMuted ? 'Guide microphone muted' : 'Guide microphone enabled'),
             FilledButton(onPressed: _busy ? null : () => guest.setMuted(!guest.muted),
               child: Text(guest.muted ? 'Resume local listening' : 'Mute local listening')),
+            if (widget.enableVisual && guest.videoAllowed && !guest.videoActive)
+              OutlinedButton(onPressed: _busy ? null : () => _visualAction(guest.startVideo),
+                child: const Text('Watch selected camera')),
+            if (guest.videoActive)
+              OutlinedButton(onPressed: () => unawaited(guest.stopVideo()),
+                child: const Text('Stop watching · keep audio')),
+            if (guestStream != null) VideoPanel(stream: guestStream),
             OutlinedButton(onPressed: _busy ? null : () => _join(reconnect: true),
               child: const Text('Reconnect (new membership)')),
           ],
-          if (host != null || guest != null)
-            OutlinedButton(onPressed: _busy ? null : _stop,
-              child: Text(host != null ? 'End room' : 'Leave room')),
+          if (host != null || guest != null || assistant != null)
+            OutlinedButton(onPressed: assistant != null && _busy
+                ? () => unawaited(assistant.close()) : _busy ? null : _stop,
+              child: Text(host != null ? 'End room' : assistant != null ? 'End camera access' : 'Leave room')),
           if (_busy) const LinearProgressIndicator(),
         ],
       ),
