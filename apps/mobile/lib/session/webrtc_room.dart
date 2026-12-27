@@ -8,6 +8,8 @@ import '../media/lan_signaling.dart';
 import '../media/local_rtc_peer.dart';
 import '../visual/webrtc_visual_media.dart';
 import '../visual/visual_room.dart';
+import '../visual/voice_priority.dart';
+import '../visual/still_media.dart';
 import 'lan_room_protocol.dart';
 import 'room_authority.dart';
 import 'sdp_policy.dart';
@@ -33,6 +35,17 @@ class WebRtcRoomHostMedia implements RoomHostMedia {
       throw StateError('No microphone track');
     }
     return WebRtcRoomHostMedia._(stream);
+  }
+
+  Future<VoiceHealth> voiceHealth(String memberId) async {
+    final peer = _peers[memberId];
+    if (_closed || peer == null) return VoiceHealth.unknown;
+    try {
+      final stats = await peer.getStats().timeout(const Duration(seconds: 2));
+      if (_closed || _peers[memberId] != peer) return VoiceHealth.unknown;
+      return classifyVoiceMetrics(stats.where((s) => s.type == 'remote-inbound-rtp' &&
+        (s.values['kind'] == null || s.values['kind'] == 'audio')).map((s) => s.values));
+    } catch (_) { return VoiceHealth.unknown; }
   }
 
   void mute(bool muted) {
@@ -121,7 +134,26 @@ class WebRtcRoomHostMedia implements RoomHostMedia {
 }
 
 class LanRoomHost {
-  LanRoomHost._(this.server, this.media, this.visualMedia);
+  LanRoomHost._(this.server, this.media, this.visualMedia) {
+    if (visualMedia != null) {
+      _monitor = Timer.periodic(const Duration(seconds: 4), (_) => unawaited(_monitorVoice()));
+    }
+  }
+  Timer? _monitor;
+  bool _monitoring = false, _closed = false;
+  Future<void> _monitorVoice() async {
+    final extension = visual;
+    if (_closed || _monitoring || extension == null || !extension.hasVisual ||
+        extension.quality == VisualQuality.voiceOnly) return;
+    _monitoring = true;
+    try {
+      final active = guests.where((g) => g.answered).toList(growable: false);
+      final samples = await Future.wait<VoiceHealth>(active.map((g) =>
+        g.connection == ConnectionStatus.connected ? media.voiceHealth(g.id) :
+        Future<VoiceHealth>.value(VoiceHealth.degraded)));
+      if (!_closed && extension.hasVisual) await extension.observeVoice(samples);
+    } finally { _monitoring = false; }
+  }
   final LanRoomServer server;
   final WebRtcRoomHostMedia media;
   final WebRtcVisualHostMedia? visualMedia;
@@ -160,6 +192,8 @@ class LanRoomHost {
   }
 
   Future<void> close() async {
+    _closed = true;
+    _monitor?.cancel();
     // Disable the microphone before waiting for HTTP/peer disposal.
     media.mute(true);
     await server.close();
@@ -182,6 +216,38 @@ class LanRoomGuest {
   ConnectionStatus _connection = ConnectionStatus.connecting;
   RoomRemoteStatus? _remote;
   GuestVideoReceiver? _video;
+  ApprovedStill? _still;
+  int _stillGeneration = 0;
+  bool _stillLoading = false;
+  ApprovedStill? get still => _still;
+  bool get stillLoading => _stillLoading;
+  bool get stillAllowed => !_closed && _connection == ConnectionStatus.connected &&
+    (_remote?.stillSelected ?? false) && !_statusUnavailable;
+  void clearStill() {
+    _stillGeneration++;
+    _still = null;
+    _stillLoading = false;
+    if (!_closed) _onChange();
+  }
+  Future<void> loadStill() async {
+    if (!stillAllowed || _stillLoading) throw StateError('Image unavailable');
+    final epoch = _remote!.videoEpoch, generation = ++_stillGeneration;
+    _stillLoading = true;
+    _onChange();
+    try {
+      final image = await _client.fetchStill(credentials, epoch);
+      final current = await _client.status(credentials);
+      if (!_closed && generation == _stillGeneration && stillAllowed &&
+          current.stillSelected && current.videoEpoch == epoch && _remote?.videoEpoch == epoch) {
+        _still = image;
+      }
+    } finally {
+      if (generation == _stillGeneration) {
+        _stillLoading = false;
+        if (!_closed) _onChange();
+      }
+    }
+  }
   bool get videoActive => _video != null && !_video!.closed;
   MediaStream? get videoStream => _video?.stream;
   bool get videoAllowed => !_closed && _connection == ConnectionStatus.connected &&
@@ -206,7 +272,10 @@ class LanRoomGuest {
       peer.onConnectionState = (state) {
         if (guest._closed) return;
         guest._connection = rtcStatus(state);
-        if (guest._connection != ConnectionStatus.connected) unawaited(guest.stopVideo());
+        if (guest._connection != ConnectionStatus.connected) {
+          guest.clearStill();
+          unawaited(guest.stopVideo());
+        }
         onChange();
       };
       peer.onTrack = (event) {
@@ -239,8 +308,11 @@ class LanRoomGuest {
     try {
       final status = await _client.status(credentials);
       if (!_closed) {
+        final previousEpoch = _remote?.videoEpoch;
         _remote = status;
         _statusUnavailable = false;
+        if (!status.stillSelected || previousEpoch != status.videoEpoch ||
+            status.connection != ConnectionStatus.connected) clearStill();
         final video = _video;
         if (video != null && (!status.videoSelected ||
             (video.epoch != null && video.epoch != status.videoEpoch))) {
@@ -251,6 +323,7 @@ class LanRoomGuest {
       if (!_closed) {
         _statusUnavailable = true;
         _remote = null;
+        clearStill();
         unawaited(stopVideo());
       }
     } finally {
@@ -300,6 +373,7 @@ class LanRoomGuest {
     if (_closed) return;
     _closed = true;
     _heartbeat?.cancel();
+    clearStill();
     final videoClose = stopVideo();
     for (final track in _remoteTracks) { track.enabled = false; }
     try {

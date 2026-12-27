@@ -1,4 +1,7 @@
 import 'dart:io';
+import 'package:tour_experience_studio/visual/still_import.dart';
+import 'package:tour_experience_studio/visual/voice_priority.dart';
+import 'still_media_test.dart' show syntheticPng;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tour_experience_studio/domain.dart';
 import 'package:tour_experience_studio/session/lan_room_protocol.dart';
@@ -8,6 +11,7 @@ import 'lan_room_protocol_test.dart' show FakeMedia, rawPost;
 import 'visual_room_test.dart' show FakeVisualMedia, fault, sendVideo, receiveVideo;
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   test('loopback assistant grant, direct guest SDP exchange, pause and voice-first removal', () async {
     final authority = RoomAuthority();
     final audio = FakeMedia();
@@ -60,5 +64,55 @@ void main() {
     }
     expect(audio.closed, isTrue);
     expect(media.closed, isTrue);
+  });
+
+  test('still selection replaces camera, scoped bounded transfer, stale epoch, voice-only latch', () async {
+    final authority = RoomAuthority();
+    final audio = FakeMedia();
+    final media = FakeVisualMedia();
+    final server = await LanRoomServer.start(address: InternetAddress.loopbackIPv4,
+      authority: authority, media: audio, visualMedia: media, onChange: () {}, allowLoopback: true);
+    final guest = LanRoomClient(RoomInvite.parse(server.invite.toString(), allowLoopback: true));
+    final assistant = CameraClient(CameraInvite.parse(server.issueCameraInvitation(), allowLoopback: true));
+    try {
+      final member = (await guest.join()).credentials;
+      await guest.answer(member, 'fake-audio-answer');
+      authority.setConnection(member.memberId, ConnectionStatus.connected);
+      final camera = await assistant.request();
+      final visual = server.visual!;
+      visual.approve(camera.sourceId);
+      await assistant.publish(camera, sendVideo);
+      media.signal!(CameraMediaSignal.ready);
+      visual.select(camera.sourceId);
+      final ticket = await guest.videoOffer(member);
+      final image = await normalizeStill(await syntheticPng(), rightsConfirmed: true);
+      visual.selectStill(image);
+      final status = await guest.status(member);
+      expect(status.stillSelected, isTrue);
+      expect(status.videoSelected, isFalse);
+      expect((await assistant.status(camera)).quality, VisualQuality.reduced);
+      await expectLater(guest.videoStatus(member, ticket.id), fault(410));
+      await expectLater(guest.fetchStill(member, ticket.epoch), fault(410));
+      expect((await guest.fetchStill(member, status.videoEpoch)).hash, image.hash);
+      await expectLater(guest.fetchStill(member, status.videoEpoch), fault(429));
+      await visual.observeVoice([VoiceHealth.degraded]);
+      await visual.observeVoice([VoiceHealth.degraded]);
+      expect(visual.quality, VisualQuality.reduced);
+      await visual.observeVoice([VoiceHealth.severe]);
+      expect(visual.quality, VisualQuality.voiceOnly);
+      expect(visual.camera, isNull);
+      expect(visual.still, isNull);
+      expect(media.previewPeers, isEmpty);
+      await expectLater(guest.fetchStill(member, status.videoEpoch), fault(410));
+      expect(() => visual.selectStill(image), fault(409));
+      expect(() => server.issueCameraInvitation(), fault(409));
+      expect((await guest.status(member)).answered, isTrue);
+      expect(audio.peers.length, 1);
+      visual.resetQuality();
+      visual.selectStill(image);
+      expect((await guest.status(member)).stillSelected, isTrue);
+    } finally {
+      guest.close(); assistant.close(); await server.close();
+    }
   });
 }

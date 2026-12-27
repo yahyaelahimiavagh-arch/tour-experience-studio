@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'dart:async';
 import 'dart:io';
+import 'package:file_selector/file_selector.dart';
 
 import 'package:qr_flutter/qr_flutter.dart';
 
@@ -9,6 +10,9 @@ import '../media/lan_signaling.dart';
 import '../session/webrtc_room.dart';
 import '../visual/camera_contributor.dart';
 import '../visual/visual_room.dart';
+import '../visual/voice_priority.dart';
+import '../visual/still_import.dart';
+import '../visual/still_media.dart';
 import 'video_panel.dart';
 
 /// Explicit opt-in test UI. It is not a production authentication boundary.
@@ -116,6 +120,27 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
     finally { if (mounted) setState(() => _busy = false); }
   }
 
+  Future<void> _chooseStill(VisualRoom visual) async {
+    final allowed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: const Text('Educational image'),
+      content: const Text('Select only a PNG you have permission to share with the group. The app will resize it, discard original metadata and keep only the selected image in memory. Do not select personal documents or traveler photos.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Confirm rights & select')),
+      ],
+    ));
+    if (allowed != true || !mounted) return;
+    final selected = await openFile(acceptedTypeGroups: [
+      const XTypeGroup(label: 'PNG image', extensions: ['png'], mimeTypes: ['image/png'],
+        uniformTypeIdentifiers: ['public.png']),
+    ]);
+    if (selected == null || !mounted) return;
+    if (await selected.length() > maxStillInputBytes) throw const FormatException('Image exceeds input size');
+    final image = await normalizeStill(await readBoundedStill(selected.openRead()), rightsConfirmed: true);
+    if (!mounted || !_foreground || _host?.visual != visual) return;
+    visual.selectStill(image);
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
@@ -125,9 +150,9 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
     }
     if (!_foreground) {
       final guest = _guest;
-      if (guest != null) unawaited(guest.stopVideo());
+      if (guest != null) { guest.clearStill(); unawaited(guest.stopVideo()); }
       final visual = _host?.visual;
-      if (visual != null) unawaited(visual.pauseVideo());
+      if (visual != null) unawaited(visual.stopAllVisual());
     }
   }
 
@@ -223,8 +248,25 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
           ],
           if (visual != null) ...[
             const Divider(height: 32),
-            Text('Assistant camera', style: Theme.of(context).textTheme.titleLarge),
-            if (camera == null) ...[
+            Text('Visual program', style: Theme.of(context).textTheme.titleLarge),
+            Text('Voice priority: ${visual.quality.name}'),
+            if (visual.hasVisual)
+              OutlinedButton(onPressed: () => unawaited(visual.stopAllVisual()),
+                child: const Text('Emergency voice only · end all visuals')),
+            if (visual.quality == VisualQuality.voiceOnly)
+              OutlinedButton(onPressed: _busy ? null : () => _visualAction(visual.resetQuality),
+                child: const Text('Reset visual budget (manual)')),
+            if (visual.quality != VisualQuality.voiceOnly)
+              OutlinedButton(onPressed: _busy ? null : () => _visualAction(() => _chooseStill(visual)),
+                child: const Text('Select educational PNG')),
+            if (visual.still != null) ...[
+              Image.memory(visual.still!.bytes, fit: BoxFit.contain,
+                height: 180, gaplessPlayback: false),
+              OutlinedButton(onPressed: _busy ? null : () => _visualAction(visual.pauseVideo),
+                child: const Text('Clear image · voice only')),
+            ],
+            Text('Assistant camera', style: Theme.of(context).textTheme.titleMedium),
+            if (camera == null && visual.quality != VisualQuality.voiceOnly) ...[
               OutlinedButton(onPressed: _busy ? null : () => _visualAction(() {
                 _cameraInvitation = host!.issueCameraInvitation();
               }), child: const Text('Create assistant invitation')),
@@ -242,7 +284,7 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
                   child: const Text('Select camera for guests')),
               if (camera.selected)
                 OutlinedButton(onPressed: _busy ? null : () => _visualAction(visual.pauseVideo),
-                  child: const Text('Voice only · pause video')),
+                  child: const Text('Pause guest video · keep preview')),
               OutlinedButton(onPressed: _busy ? null : () => _visualAction(() => visual.revoke(camera.sourceId)),
                 child: const Text('Revoke camera')),
               Text('Video viewers: ${visual.subscribers} / ${visual.videoCapacity} (test limit)'),
@@ -258,6 +300,8 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
             FilledButton(onPressed: !_busy && assistant.canPublish
                 ? () => _visualAction(assistant.publish) : null,
               child: const Text('Send camera to director')),
+            if (assistant.published)
+              Text('Requested budget: ${assistant.status?.quality.name ?? 'waiting'}'),
             if (assistant.published)
               Text(assistant.status?.selected == true ? 'Camera selected for guests' : 'Camera sent to director · not selected'),
           ],
@@ -278,6 +322,14 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
               OutlinedButton(onPressed: () => unawaited(guest.stopVideo()),
                 child: const Text('Stop watching · keep audio')),
             if (guestStream != null) VideoPanel(stream: guestStream),
+            if (widget.enableVisual && guest.stillAllowed && guest.still == null)
+              OutlinedButton(onPressed: _busy || guest.stillLoading ? null : () => _visualAction(guest.loadStill),
+                child: const Text('View selected educational image')),
+            if (guest.still != null) ...[
+              Image.memory(guest.still!.bytes, fit: BoxFit.contain, height: 180, gaplessPlayback: false,
+                errorBuilder: (_, _, _) => const Text('Image unavailable')),
+              OutlinedButton(onPressed: guest.clearStill, child: const Text('Hide image · keep audio')),
+            ],
             OutlinedButton(onPressed: _busy ? null : () => _join(reconnect: true),
               child: const Text('Reconnect (new membership)')),
           ],

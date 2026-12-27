@@ -5,10 +5,13 @@ import '../media/local_rtc_peer.dart';
 import '../session/lan_room_protocol.dart';
 import 'visual_room.dart';
 import 'video_sdp_policy.dart';
+import 'voice_priority.dart';
+import 'video_budget.dart';
 
 class _CameraGuestPeer {
   RTCPeerConnection? peer;
   bool offerSent = false, applying = false, answered = false;
+  VisualQuality? quality;
 }
 
 /// Separate assistant session. No microphone permission/track, no recording,
@@ -25,6 +28,10 @@ class CameraContributor {
   Timer? _timer;
   bool _closed = false, _polling = false, _busy = false, _foreground = true;
   bool published = false;
+  VisualQuality? _previewQuality;
+  VisualQuality get _quality => status?.quality ?? VisualQuality.reduced;
+  Future<void> _updateBudget(RTCPeerConnection peer, VisualQuality quality) =>
+      applyVideoBudget(peer, quality).timeout(const Duration(seconds: 3));
   bool get closed => _closed;
   bool get busy => _busy;
   bool get canPreview => !_closed && _foreground && !_busy &&
@@ -51,6 +58,25 @@ class CameraContributor {
       final next = await _client.status(credentials);
       if (!_closed) {
         status = next;
+        if (next.quality == VisualQuality.voiceOnly) { await close(); return; }
+        final peer = _peer;
+        if (published && peer != null && next.quality == VisualQuality.reduced &&
+            _previewQuality != VisualQuality.reduced) {
+          await _updateBudget(peer, next.quality);
+          _previewQuality = next.quality;
+        }
+        for (final id in _guestPeers.keys.toList()) {
+          final entry = _guestPeers[id];
+          final guestPeer = entry?.peer;
+          if (entry != null && guestPeer != null && entry.answered &&
+              entry.quality != VisualQuality.reduced && next.quality == VisualQuality.reduced) {
+            try {
+              await _updateBudget(guestPeer, next.quality);
+              entry.quality = next.quality;
+            } catch (_) { await _closeGuest(id, notifyHost: true); }
+          }
+        }
+        if (_closed) return;
         _reconcile(next.jobs);
         _onChange();
       }
@@ -101,7 +127,7 @@ class CameraContributor {
       };
       await peer.addTransceiver(track: stream.getVideoTracks().single,
         init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendOnly,
-          streams: <MediaStream>[stream]));
+          streams: <MediaStream>[stream], sendEncodings: [initialVideoEncoding(_quality)]));
       if (!current()) return;
       final offer = await localSdp(peer, await peer.createOffer(<String, dynamic>{}));
       requireBoundedVideoSdp(offer, sendOnly: true);
@@ -120,7 +146,14 @@ class CameraContributor {
       final peer = entry.peer;
       if (_closed || _guestPeers[id] != entry || peer == null) return;
       await peer.setRemoteDescription(RTCSessionDescription(answer, 'answer'));
-      if (_guestPeers[id] == entry && !_closed) entry.answered = true;
+      if (_guestPeers[id] == entry && !_closed) {
+        final quality = _quality;
+        await _updateBudget(peer, quality);
+        if (_guestPeers[id] == entry && !_closed) {
+          entry.quality = quality;
+          entry.answered = true;
+        }
+      }
     } catch (_) {
       if (_guestPeers[id] == entry) await _closeGuest(id, notifyHost: true);
     } finally { entry.applying = false; }
@@ -187,7 +220,7 @@ class CameraContributor {
       };
       peer.onTrack = (event) { event.track.enabled = false; unawaited(close()); };
       await peer.addTransceiver(track: stream.getVideoTracks().single,
-        init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendOnly, streams: <MediaStream>[stream]));
+        init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendOnly, streams: <MediaStream>[stream], sendEncodings: [initialVideoEncoding(_quality)]));
       if (_closed) return;
       final offer = await localSdp(peer, await peer.createOffer(<String, dynamic>{}));
       requireVideoSdp(offer, sendOnly: true);
@@ -196,7 +229,14 @@ class CameraContributor {
       requireVideoSdp(answer, sendOnly: false);
       if (_closed) return;
       await peer.setRemoteDescription(RTCSessionDescription(answer, 'answer'));
-      if (!_closed) published = true;
+      if (!_closed) {
+        final quality = _quality;
+        await _updateBudget(peer, quality);
+        if (!_closed) {
+          _previewQuality = quality;
+          published = true;
+        }
+      }
     } catch (_) {
       await close();
       rethrow;

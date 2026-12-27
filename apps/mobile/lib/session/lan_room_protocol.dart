@@ -7,6 +7,8 @@ import '../domain.dart';
 import '../media/lan_signaling.dart';
 import 'room_authority.dart';
 import '../visual/visual_room.dart';
+import '../visual/voice_priority.dart';
+import '../visual/still_media.dart';
 
 const _protocol = 1;
 const _maxPayload = 96 * 1024;
@@ -200,6 +202,7 @@ class LanRoomServer {
         'guestCount': authority.guests.length,
         'videoSelected': visual?.selected ?? false,
         'videoEpoch': visual?.epoch ?? 0,
+        'stillSelected': visual?.still != null,
       };
     }
     if (action == 'leave' && request.method == 'POST') {
@@ -244,7 +247,7 @@ class LanRoomServer {
       final status = extension.status(id, token); // Authenticate before consuming SDP.
       if (action == 'status' && request.method == 'GET') {
         return {'sessionId': authority.sessionId, 'sourceId': status.sourceId,
-          'state': status.state.name, 'selected': status.selected,
+          'state': status.state.name, 'selected': status.selected, 'quality': status.quality.name,
           'jobs': [for (final job in status.jobs) {'id': job.id, 'offerRequired': job.offerRequired, 'answer': job.answer}]};
       }
       if (action == 'publish' && request.method == 'POST') {
@@ -267,6 +270,13 @@ class LanRoomServer {
       }
     } else if (path[1] == 'visual' && request.method == 'POST') {
       authority.heartbeat(id, token); // No guest-to-contributor credential interchange.
+      if (action == 'still') {
+        final body = await _jsonBody(request);
+        final epoch = body['epoch'];
+        if (epoch is! int || epoch < 1) throw const FormatException('Invalid still epoch');
+        final image = extension.guestStill(id, token, epoch);
+        return {'epoch': epoch, 'hash': image.hash, 'png': base64Encode(image.bytes)};
+      }
       if (action == 'offer') {
         final result = extension.requestVideo(id, token);
         return {'subscriptionId': result.id, 'epoch': result.epoch};
@@ -353,13 +363,13 @@ class RoomJoinResult {
 class RoomRemoteStatus {
   const RoomRemoteStatus({
     required this.connection, required this.answered, required this.hostMuted,
-    required this.guestCount, this.videoSelected = false, this.videoEpoch = 0,
+    required this.guestCount, this.videoSelected = false, this.videoEpoch = 0, this.stillSelected = false,
   });
   final ConnectionStatus connection;
   final bool answered;
   final bool hostMuted;
   final int guestCount;
-  final bool videoSelected;
+  final bool videoSelected, stillSelected;
   final int videoEpoch;
 }
 
@@ -416,11 +426,12 @@ class LanRoomClient {
   }
 
   Future<RoomRemoteStatus> status(GuestCredentials member) async {
-    final result = await _request('GET', '/v1/members/${member.memberId}/status', member.token);
+    final result = await _request('GET', '/v1/members/${member.memberId}/status', member.token, null, const Duration(seconds: 5));
     if (result['sessionId'] != member.sessionId || result['answered'] is! bool ||
         result['hostMuted'] is! bool || result['guestCount'] is! int ||
         (result['videoSelected'] != null && result['videoSelected'] is! bool) ||
-        (result['videoEpoch'] != null && result['videoEpoch'] is! int)) {
+        (result['videoEpoch'] != null && result['videoEpoch'] is! int) ||
+        (result['stillSelected'] != null && result['stillSelected'] is! bool)) {
       throw const FormatException('Invalid status');
     }
     final remote = ConnectionStatus.values.where((state) => state.name == result['connection']);
@@ -430,11 +441,25 @@ class LanRoomClient {
       hostMuted: result['hostMuted'] as bool, guestCount: result['guestCount'] as int,
       videoSelected: result['videoSelected'] as bool? ?? false,
       videoEpoch: result['videoEpoch'] as int? ?? 0,
+      stillSelected: result['stillSelected'] as bool? ?? false,
     );
   }
 
   Future<void> leave(GuestCredentials member) async {
     await _request('POST', '/v1/members/${member.memberId}/leave', member.token);
+  }
+
+  Future<ApprovedStill> fetchStill(GuestCredentials member, int epoch) async {
+    final result = await _request('POST', '/v1/visual/${member.memberId}/still', member.token,
+      {'epoch': epoch}, const Duration(seconds: 5));
+    final encoded = result['png'];
+    if (result['epoch'] != epoch || encoded is! String || encoded.length > ((maxStillBytes + 2) ~/ 3) * 4) {
+      throw const FormatException('Invalid still response');
+    }
+    // Rights authorization was performed by the director before selection.
+    final image = ApprovedStill.normalized(base64Decode(encoded), rightsConfirmed: true);
+    if (image.hash != result['hash']) throw const FormatException('Image integrity mismatch');
+    return image;
   }
 
   Future<VideoSubscriptionTicket> videoOffer(GuestCredentials member) async {
@@ -481,6 +506,8 @@ class CameraClient {
       credentials.token, null, const Duration(seconds: 5));
     if (result['sessionId'] != credentials.sessionId || result['sourceId'] != credentials.sourceId ||
         result['selected'] is! bool) throw const FormatException('Invalid camera status');
+    final qualities = VisualQuality.values.where((q) => q.name == result['quality']);
+    if (qualities.isEmpty) throw const FormatException('Unknown video quality');
     final states = CameraState.values.where((s) => s.name == result['state']);
     if (states.isEmpty) throw const FormatException('Invalid camera state');
     final rawJobs = result['jobs'];
@@ -494,7 +521,7 @@ class CameraClient {
         raw['answer'] == null ? null : _sdp(raw['answer'])));
     }
     if (jobs.map((job) => job.id).toSet().length != jobs.length) throw const FormatException('Duplicate camera job');
-    return CameraView(credentials.sourceId, states.first, result['selected'] as bool, jobs: List.unmodifiable(jobs));
+    return CameraView(credentials.sourceId, states.first, result['selected'] as bool, jobs: List.unmodifiable(jobs), quality: qualities.first);
   }
   Future<String> publish(CameraCredentials credentials, String offer) async {
     final result = await _client._request('POST', '/v1/camera/${credentials.sourceId}/publish',

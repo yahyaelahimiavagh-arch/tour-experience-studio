@@ -3,6 +3,8 @@ import 'dart:math';
 import '../domain.dart';
 import '../session/room_authority.dart';
 import 'video_sdp_policy.dart';
+import 'voice_priority.dart';
+import 'still_media.dart';
 
 String _token() {
   final random = Random.secure();
@@ -26,11 +28,12 @@ class CameraCredentials {
 }
 
 class CameraView {
-  const CameraView(this.sourceId, this.state, this.selected, {this.jobs = const []});
+  const CameraView(this.sourceId, this.state, this.selected, {this.jobs = const [], this.quality = VisualQuality.standard});
   final String sourceId;
   final CameraState state;
   final bool selected;
   final List<CameraVideoJob> jobs;
+  final VisualQuality quality;
 }
 
 class CameraVideoJob {
@@ -67,7 +70,7 @@ class _Camera {
   DateTime lastSeen;
   CameraState state = CameraState.requested;
   bool ready = false, negotiated = false;
-  CameraView view(bool selected) => CameraView(credentials.sourceId, state, selected);
+  CameraView view(bool selected, VisualQuality quality) => CameraView(credentials.sourceId, state, selected, quality: quality);
 }
 
 class _Subscription {
@@ -102,7 +105,66 @@ class VisualRoom {
   final Map<String, _Subscription> _subscribers = {};
   bool _selected = false, _closed = false;
   int _epoch = 0;
-  CameraView? get camera => _camera?.view(_selected);
+  final _priority = VoicePriority();
+  ApprovedStill? _still;
+  final Map<String, DateTime> _stillDownloads = {};
+  DateTime? _lastStillTransfer;
+  VisualQuality get quality => _priority.quality;
+  ApprovedStill? get still => _still;
+  bool get hasVisual => _camera != null || _still != null;
+  CameraView? get camera => _camera?.view(_selected, _still == null ? quality : VisualQuality.reduced);
+
+  /// Local audio monitor only. A suspension revokes even preview capture.
+  Future<void> observeVoice(Iterable<VoiceHealth> health) async {
+    if (_closed || !hasVisual || !_priority.observe(health)) return;
+    if (quality == VisualQuality.voiceOnly) {
+      await stopAllVisual();
+    } else { onChange(); }
+  }
+  Future<void> stopAllVisual() async {
+    final stop = pauseVideo();
+    final revoke = _revoke();
+    await Future.wait<void>([stop, revoke]);
+  }
+
+  void resetQuality() {
+    _active();
+    if (hasVisual) throw const RoomFault(409, 'stop_visual_before_reset');
+    _priority.reset();
+    onChange();
+  }
+
+  /// Director explicitly selects one previously rights-confirmed still.
+  /// This invalidates live subscriptions; no image is automatically pushed.
+  void selectStill(ApprovedStill image) {
+    _active();
+    if (quality == VisualQuality.voiceOnly) throw const RoomFault(409, 'voice_priority');
+    _selected = false;
+    _subscribers.clear();
+    _still = image;
+    _stillDownloads.clear();
+    _epoch++;
+    onChange();
+  }
+
+  ApprovedStill guestStill(String memberId, String? token, int epoch) {
+    _guest(memberId, token);
+    final image = _still;
+    if (image == null || epoch != _epoch || quality == VisualQuality.voiceOnly) {
+      throw const RoomFault(410, 'still_not_current');
+    }
+    final previous = _stillDownloads[memberId];
+    if (previous != null && _clock().difference(previous) < const Duration(seconds: 8)) {
+      throw const RoomFault(429, 'still_rate_limited');
+    }
+    final lastTransfer = _lastStillTransfer;
+    if (lastTransfer != null && _clock().difference(lastTransfer) < const Duration(seconds: 1)) {
+      throw const RoomFault(429, 'still_room_rate_limited');
+    }
+    _lastStillTransfer = _clock();
+    _stillDownloads[memberId] = _clock();
+    return image;
+  }
   bool get selected => _selected && _camera?.state == CameraState.available;
   int get epoch => _epoch;
   int get subscribers => _subscribers.length;
@@ -115,6 +177,7 @@ class VisualRoom {
   /// Local explicit invitation action. Rotating invalidates older invitations.
   String issueInvitation() {
     _active();
+    if (quality == VisualQuality.voiceOnly) throw const RoomFault(409, 'voice_priority');
     if (_camera != null) throw const RoomFault(409, 'camera_slot_occupied');
     _invitation = _token();
     _inviteUntil = _clock().add(const Duration(minutes: 2));
@@ -124,6 +187,7 @@ class VisualRoom {
 
   CameraCredentials request(String? token) {
     _active();
+    if (quality == VisualQuality.voiceOnly) throw const RoomFault(409, 'voice_priority');
     final valid = invitation;
     if (valid == null || !_matches(valid, token)) throw const RoomFault(401, 'camera_invitation_invalid');
     if (_camera != null) throw const RoomFault(409, 'camera_slot_occupied');
@@ -152,6 +216,7 @@ class VisualRoom {
   CameraView status(String id, String? token) {
     final current = _authenticate(id, token);
     return CameraView(current.credentials.sourceId, current.state, _selected,
+      quality: _still == null ? quality : VisualQuality.reduced,
       jobs: List.unmodifiable(selected ? _subscribers.values.map((s) =>
         CameraVideoJob(s.id, s.offer == null, s.answer)) : <CameraVideoJob>[]));
   }
@@ -213,11 +278,17 @@ class VisualRoom {
         current.state != CameraState.available || _clock().difference(current.lastSeen) >= lease) {
       throw const RoomFault(409, 'camera_unavailable');
     }
-    if (!_selected) { _selected = true; _epoch++; onChange(); }
+    if (quality == VisualQuality.voiceOnly) throw const RoomFault(409, 'voice_priority');
+    if (!_selected) {
+      _still = null;
+      _stillDownloads.clear();
+      _selected = true; _epoch++; onChange();
+    }
   }
 
   Future<void> pauseVideo() async {
-    if (_selected) { _selected = false; _epoch++; }
+    if (_selected || _still != null) { _selected = false; _still = null; _epoch++; }
+    _stillDownloads.clear();
     _subscribers.clear();
     onChange();
   }
@@ -301,6 +372,7 @@ class VisualRoom {
   /// Called when voice connection degrades, member leaves/expires or room ends.
   /// Both direct video endpoints poll their grant and close when it disappears.
   Future<void> removeGuest(String memberId) async {
+    _stillDownloads.remove(memberId);
     if (_subscribers.remove(memberId) != null) onChange();
   }
 
@@ -321,7 +393,8 @@ class VisualRoom {
     _camera = null;
     _invitation = null;
     _inviteUntil = null;
-    final pause = pauseVideo();
+    final pause = _selected ? pauseVideo() : Future<void>.value();
+    onChange();
     final remove = current == null ? Future<void>.value() : _safeRemoveCamera(current.credentials.sourceId);
     await Future.wait<void>([pause, remove]);
   }
@@ -344,6 +417,6 @@ class VisualRoom {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
-    try { await _revoke(); } finally { await media.close(); }
+    try { await pauseVideo(); await _revoke(); } finally { await media.close(); }
   }
 }

@@ -61,3 +61,5 @@ See [the route preparation and local revision contract](docs/architecture/p05-ro
 ## P06 visual studio
 
 See [selected assistant camera source architecture](docs/architecture/p06-visual-studio.md). The opt-in trusted-LAN visual room adds distinct camera invitations and director approval, separate direct video-only WebRTC peers, revocable viewer tickets and voice-priority fallback. Physical capture/transport/rendering, adaptive bitrate, secure production signaling and still-image source switching remain pending.
+
+P06 follow-up: optional audio-stats-driven video budget/voice-only suspension, and director-selected rights-confirmed small PNG educational stills with explicit authenticated guest fetch and source switching. Source-only candidates; camera encoder/RTCP behavior, native picker and physical media performance remain unverified.
