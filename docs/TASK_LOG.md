@@ -55,9 +55,11 @@ P03 PR #3 merged at `a70a5b77a9d22b38d737eebe071bcf4861767633`. CI run 521197541
 | Task | Status | Evidence / remaining verification |
 |---|---|---|
 | P01-T03 / P03-T02/T04 | Partial; capture candidate narrowed | Exact flutter_webrtc v1.8.0 capture-post-processing hook located. Read-only Android probe source added, no sample mutation. Exact SDK format/ownership, actual runner registration, JNI injection and remote program verification remain open. |
-| P04-T01 | Source implemented; checks pending | Deterministic engine with monotonic fixes, accuracy/dwell, exit hysteresis, cooldown, overlap priority, stale-prompt rejection and manual choice. Synthetic tests, no real GPS. |
+| P04-T01 | Source checks passed; device pending | Deterministic engine with monotonic fixes, accuracy/dwell, exit hysteresis, cooldown, overlap priority, stale-prompt rejection and manual choice. Synthetic tests, no real GPS. |
 | P04-T02 | Pending | OS location adapter with permission/revoke and lifecycle. |
 | P04-T03 | Pending | Route visualization and offline map/list fallback. |
 | P04-T04 | Partial | Exact current-prompt approval/skip and immutable cue request; director session authority and real studio source integration pending. |
 
-No APK/AAB/IPA, paid dependency, media asset, device proof or live playback. Next: source checks, then GPS adapter and route visualization; retain the outbound mixer gate.
+No APK/AAB/IPA, paid dependency, media asset, device proof or live playback. Next: GPS adapter and route visualization; retain the outbound mixer gate.
+
+PR #4 merged at `1a1b09cc06a1f8be2a03d4e1c5ce84351550873a`. Source checks run 52124433156 passed: Flutter analyzer reported no issues; existing Dart suite plus six scene-engine tests passed; Android read-only capture probe host callback test passed against the resolved plugin adapter/controller and signature-only factory fixture; native DSP tests passed. Device GPS, map, cue playback, JNI and actual outbound mixing are unverified/unimplemented as scoped above. No app package.
