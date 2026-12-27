@@ -102,3 +102,12 @@ PR #6 merged at `729ae7c72c942f243b82765c7696d45fbaa95c76`. CI run 52127662130 p
 Trust boundary remains development-only private LAN; remote peer stop occurs via grant poll, not instantaneous cryptographic revocation. No paid services, no recordings, no APK/AAB/IPA. Native soundtrack injection remains open. Next: P06 voice-priority/adaptive/still-source follow-up.
 
 PR #7 merged at `42bd797e0573e7131901e11fff4ec5815de58d06`. CI run 52129746446 passed: Flutter analyzer no issues, 54 Dart tests passed (7 new video authority/SDP/lease and loopback director-camera-guest tests), Android read-only capture host test and C++ mixer tests passed. These tests verify the control plane and state transitions, not physical video delivery or media quality. P06-T03/T04 and native device evidence remain open. No APK/AAB/IPA.
+
+## P06 — voice priority and educational still source (follow-up)
+
+| Task | Status | Evidence / remaining verification |
+|---|---|---|
+| P06-T03 | Source implemented; CI pending | Director samples remote-inbound audio stats every four seconds; conservative tier/unknown/severe policy; initial and reduced video-only RTP sender caps, native rejection closes optional peers, manual emergency stop, no automatic recovery. Real RTCP/encoder behavior, bandwidth, thresholds/latency and capacity unverified. |
+| P06-T04 | Source implemented; CI pending | Local rights-confirmed PNG decode/re-encode, bounded normalized image, single selected source/epoch, authorized explicit guest fetch, hash, rate limits, switch/clear/background. Physical native picker and image delivery/render pending. |
+
+No APK/AAB/IPA, paid service, media recording or public user assets. P01/P03 actual mix injection and other physical device gates remain open. Next: P07 coordination source after CI.

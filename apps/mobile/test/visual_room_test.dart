@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:tour_experience_studio/visual/still_media.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tour_experience_studio/domain.dart';
 import 'package:tour_experience_studio/session/room_authority.dart';
@@ -167,5 +169,24 @@ void main() {
     expect(visual.camera, isNull);
     expect(room.status, SessionStatus.active);
     expect(room.guests.length, 1);
+  });
+
+  test('still download room and member throttles use clock, no stale epoch or wrong role', () {
+    final image = ApprovedStill.normalized(base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNwiigEAAHrAQzZGoeBAAAAAElFTkSuQmCC'),
+      rightsConfirmed: true);
+    final a = readyGuest(room), b = readyGuest(room);
+    visual.selectStill(image);
+    final epoch = visual.epoch;
+    expect(() => visual.guestStill(a.memberId, b.token, epoch), fault(401));
+    expect(visual.guestStill(a.memberId, a.token, epoch).hash, image.hash);
+    expect(() => visual.guestStill(b.memberId, b.token, epoch), fault(429));
+    now = now.add(const Duration(seconds: 1));
+    expect(visual.guestStill(b.memberId, b.token, epoch).hash, image.hash);
+    expect(() => visual.guestStill(a.memberId, a.token, epoch), fault(429));
+    now = now.add(const Duration(seconds: 7));
+    expect(visual.guestStill(a.memberId, a.token, epoch).hash, image.hash);
+    visual.selectStill(image);
+    expect(() => visual.guestStill(a.memberId, a.token, epoch), fault(410));
+    expect(() => visual.guestStill(b.memberId, b.token, visual.epoch), fault(429));
   });
 }
