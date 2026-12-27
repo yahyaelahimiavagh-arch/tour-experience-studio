@@ -1,5 +1,8 @@
+// Compatibility bridge for the current Flutter Material migration.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'domain.dart';
+import 'dev/lan_spike_screen.dart';
 
 void main() => runApp(const TourExperienceStudio());
 
@@ -17,7 +20,9 @@ class TourExperienceStudio extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: const FoundationScreen(),
+      home: const bool.fromEnvironment('TES_ENABLE_LAN_SPIKE')
+          ? const LanSpikeScreen()
+          : const FoundationScreen(),
     );
   }
 }
