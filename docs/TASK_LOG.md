@@ -210,9 +210,11 @@ PR #15 merged at `ec5eb97c16d05fcc46ee0be98d7f3e0abe00dbc7`. CI run 52148149660 
 
 | Task | Status | Evidence / remaining verification |
 |---|---|---|
-| CORE-04-T01 | Source candidate | Passive role-specific local entry and explicit session teardown before role change; existing controls reused and protocol authority unchanged. |
-| CORE-04-T02 | Source candidate | Exact revision local audio preflight with deduplicated verification, advisory unavailable-cue counts and live re-verification. Shared in-memory evidence and detailed readiness blockers. |
-| CORE-04-T03 | Source checks pending CI | Disposable pinned Flutter Android template source, debug manifest/permission policy, path and plugin metadata verification. No Gradle/NDK app build or binary. |
+| CORE-04-T01 | Source checks passed; device pending | Passive role-specific local entry and explicit session teardown before role change; existing controls reused and protocol authority unchanged. |
+| CORE-04-T02 | Source checks passed; device pending | Exact revision local audio preflight with deduplicated verification, advisory unavailable-cue counts and live re-verification. Shared in-memory evidence and detailed readiness blockers. |
+| CORE-04-T03 | Disposable runner source checks passed; build/device pending | Disposable pinned Flutter Android template source, debug manifest/permission policy, path and plugin metadata verification. No Gradle/NDK app build or binary. |
 | CORE-04-T04 | Awaiting owner authorization / devices | First narrowly scoped Android field validation only after explicit package approval; physical proof, camera coexistence, iOS/WAN/map/security and scale open. |
 
 See [field plan](architecture/core-integration-04.md). No package, signing, service spending, real traveler trial or store release.
+
+PR #16 merged at `c030c2e4968e59db4f2e82ade9abfa37c289f6b2`. CI run 52149464033 passed both jobs: Flutter analyzer no issues, 131 Dart tests passed (5 new role-entry/passive guide, duplicate-hash/withdrawal, cancellation and preflight display tests), host capture/JNI/native DSP checks, Android Java source compilation, filename guard, two Python manifest/Gradle policy tests and actual disposable Flutter 3.50.4 Android source template generation with five required plugin metadata resolutions. Temporary stage deleted; no Gradle/NDK build, signing, APK/AAB/IPA, installed runner or physical evidence. Native PCM remains Android-only candidate; host receiver delivery feedback, capacity, iOS, online mixed program, real map, QR scanning, language/accessibility and production security/store readiness remain open. Next field gate requires explicit owner approval of a narrowly scoped Android debug test package; otherwise continue source-only work, no package without authorization.
