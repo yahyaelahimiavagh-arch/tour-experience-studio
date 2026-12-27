@@ -17,11 +17,15 @@ import 'video_panel.dart';
 import 'coordination_panel.dart';
 import 'audio_diagnostics_panel.dart';
 import '../pilot/listener_gate.dart';
+import '../routes/route_manifest.dart';
+import '../routes/route_workspace.dart';
+import 'route_preparation_screen.dart';
+import 'live_tour_panel.dart';
 
 /// Explicit opt-in test UI. It is not a production authentication boundary.
 class RoomSessionScreen extends StatefulWidget {
-  const RoomSessionScreen({super.key, this.enableVisual = false, this.enableCoordination = false});
-  final bool enableVisual, enableCoordination;
+  const RoomSessionScreen({super.key, this.enableVisual = false, this.enableCoordination = false, this.enableTour = false});
+  final bool enableVisual, enableCoordination, enableTour;
   @override
   State<RoomSessionScreen> createState() => _RoomSessionScreenState();
 }
@@ -35,6 +39,8 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
   bool _foreground = true, _closing = false, _disposed = false;
   final _startGate = PilotStartGate();
   LanRoomHost? _host;
+  RouteManifest? _selectedRoute;
+  RouteWorkspace? _workspace;
   LanRoomGuest? _guest;
   bool _busy = false;
   String? _message;
@@ -65,6 +71,39 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
     if (mounted && !_disposed) setState(() {});
   }
 
+  Future<void> _prepareRoute() async {
+    if (_busy || _closing || !_foreground) return;
+    // No live room exists while files are edited/withdrawn.
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+      builder: (_) => RoutePreparationScreen(workspace: _workspace)));
+    if (mounted) setState(() => _selectedRoute = null);
+  }
+
+  Future<void> _chooseRoute() async {
+    if (_busy || _closing || !_foreground) return;
+    setState(() { _busy = true; _message = null; });
+    try {
+      final workspace = _workspace ?? await RouteWorkspace.open();
+      final catalog = await workspace.routes.catalog();
+      if (!mounted || !_foreground || _disposed) return;
+      final routes = catalog.where((entry) => entry.manifest != null).map((entry) => entry.manifest!).toList();
+      if (routes.isEmpty) {
+        setState(() => _message = 'No saved routes. Prepare a route or start a narration-only room.');
+        return;
+      }
+      final route = await showDialog<RouteManifest>(context: context, builder: (context) => SimpleDialog(
+        title: const Text('Pin a saved route revision'),
+        children: [for (final route in routes)
+          SimpleDialogOption(onPressed: () => Navigator.pop(context, route),
+            child: Text('${route.title} · v${route.version}'))],
+      ));
+      if (mounted && _foreground && route != null) {
+        setState(() { _workspace = workspace; _selectedRoute = route; });
+      }
+    } catch (_) { if (mounted) setState(() => _message = 'Local route library unavailable.'); }
+    finally { if (mounted && !_disposed) setState(() => _busy = false); }
+  }
+
   Future<void> _start() async {
     if (_busy || _closing || !_foreground) return;
     final address = InternetAddress.tryParse(_address.text.trim());
@@ -76,12 +115,16 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
     bool allowed() => mounted && !_disposed && _startGate.allows(generation);
     setState(() { _busy = true; _message = null; });
     try {
+      final selection = _selectedRoute, workspace = _workspace;
+      final route = selection == null ? null : await workspace!.routes.load(selection.id, selection.version);
+      if (!allowed()) return;
       final host = await LanRoomHost.start(address, onChange: _changed,
-        enableVisual: widget.enableVisual, enableCoordination: widget.enableCoordination, stillAllowed: allowed);
+        enableVisual: widget.enableVisual, enableCoordination: widget.enableCoordination,
+        route: route, routeAudio: route == null ? null : workspace!.audio, stillAllowed: allowed);
       if (!allowed()) { await host.close(); return; }
       setState(() => _host = host);
     } on Object {
-      if (allowed()) setState(() => _message = 'Start failed. Check microphone permission and local network.');
+      if (allowed()) setState(() => _message = 'Start failed. Check route revision, microphone permission and local network.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -162,6 +205,7 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
     final assistant = _assistant;
     if (assistant != null) assistant.setForeground(_foreground, permissionDialogPossible: state == AppLifecycleState.inactive);
     _guest?.coordinationForeground(_foreground);
+    _host?.tour?.foreground(_foreground, inactive: state == AppLifecycleState.inactive);
     if (background) {
       // Stop all sources on real background. The pilot does not have a
       // native foreground audio service; a fresh manual session is required.
@@ -223,7 +267,7 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
     final guestStream = guest?.videoStream;
     final assistantStream = assistant?.preview;
     return Scaffold(
-      appBar: AppBar(title: Text(widget.enableVisual ? 'Visual tour studio' : 'Local tour room')),
+      appBar: AppBar(title: Text(widget.enableTour ? 'Live tour studio' : widget.enableVisual ? 'Visual tour studio' : 'Local tour room')),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
@@ -233,6 +277,17 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
           ),
           if (host == null && guest == null && assistant == null) ...[
             const SizedBox(height: 16),
+            if (widget.enableTour) ...[
+              Text('Director route', style: Theme.of(context).textTheme.titleLarge),
+              Text(_selectedRoute == null ? 'No route selected · narration-only room'
+                : '${_selectedRoute!.title} · v${_selectedRoute!.version} · sharing off by default'),
+              OutlinedButton(onPressed: _busy || _closing ? null : _chooseRoute,
+                child: const Text('Choose saved route')),
+              OutlinedButton(onPressed: _busy || _closing ? null : _prepareRoute,
+                child: const Text('Prepare or manage routes')),
+              if (_selectedRoute != null) TextButton(onPressed: _busy ? null
+                : () => setState(() => _selectedRoute = null), child: const Text('Start without route')),
+            ],
             TextField(controller: _address,
               decoration: const InputDecoration(labelText: 'Guide private IPv4')),
             if (_interfaces.isNotEmpty)
@@ -273,6 +328,8 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
               host.setMuted(!host.muted); _changed();
             }, child: Text(host.muted ? 'Unmute microphone' : 'Mute microphone')),
           ],
+          if (host?.tour != null)
+            LiveTourPanel(key: ObjectKey(host!.tour), tour: host.tour!),
           if (host?.coordination != null)
             DirectorCoordinationPanel(room: host!.coordination!),
           if (visual != null) ...[
@@ -344,6 +401,8 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
               Text(guest.remote!.hostMuted ? 'Guide microphone muted' : 'Guide microphone enabled'),
             FilledButton(onPressed: _busy || guest.closed ? null : () => guest.setMuted(!guest.muted),
               child: Text(guest.muted ? 'Resume local listening' : 'Mute local listening')),
+            if (widget.enableTour && guest.liveRoute != null)
+              GuestLiveRoutePanel(snapshot: guest.liveRoute!),
             if (!guest.closed) AudioDiagnosticsPanel(key: ObjectKey(guest), read: guest.readAudioStats),
             if (widget.enableCoordination && !guest.closed)
               GuestCoordinationPanel(guest: guest),

@@ -26,7 +26,9 @@ class TourExperienceStudio extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: const bool.fromEnvironment('TES_ENABLE_PILOT')
+      home: const bool.fromEnvironment('TES_ENABLE_INTEGRATED_TOUR')
+          ? const RoomSessionScreen(enableVisual: true, enableCoordination: true, enableTour: true)
+          : const bool.fromEnvironment('TES_ENABLE_PILOT')
           ? const PilotWorkspaceScreen()
           : const bool.fromEnvironment('TES_ENABLE_ONLINE_ROOM')
           ? const OnlineRoomScreen()

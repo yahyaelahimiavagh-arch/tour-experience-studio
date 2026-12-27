@@ -11,6 +11,7 @@ import 'room_authority.dart';
 import '../visual/visual_room.dart';
 import '../visual/voice_priority.dart';
 import '../visual/still_media.dart';
+import '../tour/live_route.dart';
 
 const _protocol = 1;
 const _maxPayload = 96 * 1024;
@@ -102,13 +103,14 @@ abstract interface class RoomHostMedia {
 /// Guest audio protocol remains receive-only. Optional separately authorized
 /// video extension has no remote director/admin endpoint.
 class LanRoomServer {
-  LanRoomServer._(this._http, this.authority, this.media, this.invite, this._onChange, this.visual, this.coordination);
+  LanRoomServer._(this._http, this.authority, this.media, this.invite, this._onChange, this.visual, this.coordination, this.liveRoute);
   final HttpServer _http;
   final RoomAuthority authority;
   final RoomHostMedia media;
   final RoomInvite invite;
   final VisualRoom? visual;
   final CoordinationRoom? coordination;
+  final LiveRoutePublisher? liveRoute;
   final void Function() _onChange;
   Timer? _sweep;
   bool _closed = false;
@@ -121,6 +123,7 @@ class LanRoomServer {
     bool allowLoopback = false,
     VisualHostMedia? visualMedia,
     bool enableCoordination = false,
+    LiveRoutePublisher? liveRoute,
   }) async {
     if (!isLanIpv4(address, allowLoopback: allowLoopback)) {
       throw const FormatException('Private IPv4 required');
@@ -132,7 +135,7 @@ class LanRoomServer {
     );
     final visual = visualMedia == null ? null : VisualRoom(room: authority, media: visualMedia, onChange: onChange);
     final coordination = enableCoordination ? CoordinationRoom(authority, onChange: onChange) : null;
-    final server = LanRoomServer._(http, authority, media, invite, onChange, visual, coordination);
+    final server = LanRoomServer._(http, authority, media, invite, onChange, visual, coordination, liveRoute);
     http.listen((request) => unawaited(server._handle(request)));
     server._sweep = Timer.periodic(const Duration(seconds: 5), (_) {
       unawaited(server._expire());
@@ -212,6 +215,8 @@ class LanRoomServer {
         'videoEpoch': visual?.epoch ?? 0,
         'stillSelected': visual?.still != null,
         'coordination': view.answered ? coordination?.snapshot(id, token).toJson() : null,
+        'liveRoute': view.answered && view.connection == ConnectionStatus.connected
+            ? liveRoute?.snapshot?.toJson() : null,
       };
     }
     if (action == 'leave' && request.method == 'POST') {
@@ -386,6 +391,7 @@ class LanRoomServer {
     _sweep?.cancel();
     final ids = authority.end();
     coordination?.close();
+    liveRoute?.close();
     try {
       await _http.close(force: true);
     } finally {
@@ -407,7 +413,7 @@ class RoomJoinResult {
 class RoomRemoteStatus {
   const RoomRemoteStatus({
     required this.connection, required this.answered, required this.hostMuted,
-    required this.guestCount, this.videoSelected = false, this.videoEpoch = 0, this.stillSelected = false, this.coordination,
+    required this.guestCount, this.videoSelected = false, this.videoEpoch = 0, this.stillSelected = false, this.coordination, this.liveRoute,
   });
   final ConnectionStatus connection;
   final bool answered;
@@ -416,6 +422,7 @@ class RoomRemoteStatus {
   final bool videoSelected, stillSelected;
   final int videoEpoch;
   final CoordinationSnapshot? coordination;
+  final LiveRouteSnapshot? liveRoute;
 }
 
 class LanRoomClient {
@@ -481,7 +488,13 @@ class LanRoomClient {
     }
     final remote = ConnectionStatus.values.where((state) => state.name == result['connection']);
     if (remote.isEmpty) throw const FormatException('Unknown connection state');
+    LiveRouteSnapshot? route;
+    if (result['answered'] == true && remote.first == ConnectionStatus.connected && result['liveRoute'] != null) {
+      // Optional content failure must not invalidate otherwise valid voice state.
+      try { route = LiveRouteSnapshot.fromJson(result['liveRoute']); } on FormatException { /* Hide invalid route. */ }
+    }
     return RoomRemoteStatus(
+      liveRoute: route,
       connection: remote.first, answered: result['answered'] as bool,
       hostMuted: result['hostMuted'] as bool, guestCount: result['guestCount'] as int,
       videoSelected: result['videoSelected'] as bool? ?? false,

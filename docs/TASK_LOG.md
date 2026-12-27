@@ -165,3 +165,14 @@ PR #11 merged at `18955428437e41e4a0129aeb24cf2686b7140db2`. CI run 52139996903 
 Local source filename-policy self-tests and scan, and native C++ mixer checks passed. Flutter checks require CI. No external service, paid API, package, release or store upload. P11 conditional expansion deferred until core integration and required evidence.
 
 PR #12 merged at `f899cf28f9caec7bada368d61852f9c465f6b727`. CI run 52141315069 passed: Flutter analyzer no issues, 101 Dart tests passed (12 new route revision deletion, link safety, quota, audio withdrawal, damaged/partial inventory, concurrent asset writer, readiness/support and widget tests); read-only Android capture host check, C++ mixer tests and source-only filename guard passed. No binary, live security audit, physical device measurements or store submission. P10-T04 remains blocked/not authorized; next engineering priority: native outgoing program mix and integrated route-to-live program, not P11 optional expansion.
+
+## CORE-01 — local route/room integration follow-up (P01/P03/P04/P05)
+
+| Task | Status | Evidence / remaining verification |
+|---|---|---|
+| CORE-01-T01 | Source implementation; CI pending | Integrated local room with immutable saved route selected before start; director GPS/map/current stop, studio preferences/cue actions, existing mic, visual and coordination controls. Guest static itinerary is opt-in, bounded and member-scoped; actual delivery on phones pending. |
+| CORE-01-T02 | Source implementation; CI pending | Generation-aware cue controller verifies exact revision/hash before preparation and again before commit; stale/background/close/revoke/cancel fail closed. Production program port intentionally unbound; fake port tests are logic only. |
+| CORE-01-T03 | Source host tests passed; platform pending | Real typed PCM16 program core with bounded prefill/decks, DSP ducking/crossfade, generation cancellation, underrun/missing mic and stop; native C++ synthetic frame tests passed locally. No real WebRTC capture injection. |
+| CORE-01-T04 | Blocked | Exact native callback contract inaccessible via GitHub; actual outgoing program transport adapter and Android/iOS native runners, physical media and resource proof pending. Online integration, release and owner package authorization remain open. |
+
+Source-only filename guard and native mixer/program tests passed locally. No APK/AAB/IPA, paid service, protected media or actual field trial.
