@@ -15,6 +15,8 @@ import '../visual/still_import.dart';
 import '../visual/still_media.dart';
 import 'video_panel.dart';
 import 'coordination_panel.dart';
+import 'audio_diagnostics_panel.dart';
+import '../pilot/listener_gate.dart';
 
 /// Explicit opt-in test UI. It is not a production authentication boundary.
 class RoomSessionScreen extends StatefulWidget {
@@ -30,7 +32,8 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
   final _assistantInvite = TextEditingController();
   CameraContributor? _assistant;
   String? _cameraInvitation;
-  bool _foreground = true;
+  bool _foreground = true, _closing = false, _disposed = false;
+  final _startGate = PilotStartGate();
   LanRoomHost? _host;
   LanRoomGuest? _guest;
   bool _busy = false;
@@ -59,31 +62,35 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
   }
 
   void _changed() {
-    if (mounted) setState(() {});
+    if (mounted && !_disposed) setState(() {});
   }
 
   Future<void> _start() async {
-    if (_busy) return;
+    if (_busy || _closing || !_foreground) return;
     final address = InternetAddress.tryParse(_address.text.trim());
     if (address == null || !isLanIpv4(address)) {
       setState(() => _message = 'Select or enter the guide phone private IPv4 address.');
       return;
     }
+    final generation = _startGate.begin();
+    bool allowed() => mounted && !_disposed && _startGate.allows(generation);
     setState(() { _busy = true; _message = null; });
     try {
       final host = await LanRoomHost.start(address, onChange: _changed,
-        enableVisual: widget.enableVisual, enableCoordination: widget.enableCoordination);
-      if (!mounted) { await host.close(); return; }
+        enableVisual: widget.enableVisual, enableCoordination: widget.enableCoordination, stillAllowed: allowed);
+      if (!allowed()) { await host.close(); return; }
       setState(() => _host = host);
     } on Object {
-      if (mounted) setState(() => _message = 'Start failed. Check microphone permission and local network.');
+      if (allowed()) setState(() => _message = 'Start failed. Check microphone permission and local network.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _join({bool reconnect = false}) async {
-    if (_busy) return;
+    if (_busy || _closing || !_foreground) return;
+    final generation = _startGate.begin();
+    bool allowed() => mounted && !_disposed && _startGate.allows(generation);
     setState(() { _busy = true; _message = null; });
     try {
       if (reconnect) {
@@ -91,31 +98,34 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
         _guest = null;
         await previous?.close();
       }
-      final guest = await LanRoomGuest.join(_invitation.text, onChange: _changed);
-      if (!mounted) { await guest.close(); return; }
+      if (!allowed()) return;
+      final guest = await LanRoomGuest.join(_invitation.text, onChange: _changed, stillAllowed: allowed);
+      if (!allowed()) { await guest.close(); return; }
       guest.coordinationForeground(_foreground);
       setState(() => _guest = guest);
     } on Object {
-      if (mounted) setState(() => _message = 'Join failed. Check invitation, room capacity and Wi-Fi.');
+      if (allowed()) setState(() => _message = 'Join failed. Check invitation, room capacity and Wi-Fi.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _requestCamera() async {
-    if (_busy || !_foreground) return;
+    if (_busy || _closing || !_foreground) return;
+    final generation = _startGate.begin();
+    bool allowed() => mounted && !_disposed && _startGate.allows(generation);
     setState(() { _busy = true; _message = null; });
     try {
       final assistant = await CameraContributor.request(_assistantInvite.text, onChange: _changed);
-      if (!mounted || !_foreground) { await assistant.close(); return; }
+      if (!allowed()) { await assistant.close(); return; }
       setState(() => _assistant = assistant);
     } catch (_) {
-      if (mounted) setState(() => _message = 'Assistant invitation unavailable.');
+      if (allowed()) setState(() => _message = 'Assistant invitation unavailable.');
     } finally { if (mounted) setState(() => _busy = false); }
   }
 
   Future<void> _visualAction(FutureOr<void> Function() action) async {
-    if (_busy) return;
+    if (_busy || _closing || !_foreground) return;
     setState(() { _busy = true; _message = null; });
     try { await action(); }
     catch (_) { if (mounted) setState(() => _message = 'Video action unavailable. Guide audio is independent.'); }
@@ -146,37 +156,49 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
+    final background = state == AppLifecycleState.paused || state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached;
+    _startGate.foreground(_foreground, invalidate: background);
     final assistant = _assistant;
-    if (assistant != null) {
-      assistant.setForeground(_foreground, permissionDialogPossible: state == AppLifecycleState.inactive);
-    }
+    if (assistant != null) assistant.setForeground(_foreground, permissionDialogPossible: state == AppLifecycleState.inactive);
     _guest?.coordinationForeground(_foreground);
-    if (!_foreground) {
+    if (background) {
+      // Stop all sources on real background. The pilot does not have a
+      // native foreground audio service; a fresh manual session is required.
+      unawaited(_stop(background: true));
+    } else if (!_foreground) {
       final coordination = _host?.coordination;
       if (coordination != null && coordination.locationAllowed) coordination.setLocationAllowed(false);
       final guest = _guest;
-      if (guest != null) { guest.clearStill(); unawaited(guest.stopVideo()); }
+      if (guest != null && !guest.closed) { guest.clearStill(); unawaited(guest.stopVideo()); }
       final visual = _host?.visual;
       if (visual != null) unawaited(visual.stopAllVisual());
     }
   }
 
-  Future<void> _stop() async {
-    if (_busy) return;
-    setState(() => _busy = true);
+  Future<void> _stop({bool background = false}) async {
+    _startGate.cancel();
+    if (_closing) return;
+    _closing = true;
+    final host = _host, guest = _guest, assistant = _assistant;
+    _host = null; _guest = null; _assistant = null; _cameraInvitation = null;
+    if (mounted && !_disposed) setState(() => _message = background
+      ? 'Session ended on background. Restart explicitly.' : 'Session stopped.');
+    // Each closure starts independently, so a slow visual or guest cleanup
+    // never delays muting the guide.
+    Future<void> safe(Future<void>? operation) async { try { await operation; } catch (_) {} }
     try {
-      await _host?.close();
-      await _guest?.close();
-      await _assistant?.close();
+      await Future.wait<void>([safe(host?.close()), safe(guest?.close()), safe(assistant?.close())]);
     } finally {
-      if (mounted) {
-        setState(() { _host = null; _guest = null; _assistant = null; _cameraInvitation = null; _busy = false; _message = 'Session stopped.'; });
-      }
+      _closing = false;
+      _changed();
     }
   }
 
   @override
   void dispose() {
+    _disposed = true;
+    _startGate.dispose();
     WidgetsBinding.instance.removeObserver(this);
     final host = _host;
     final guest = _guest;
@@ -315,14 +337,15 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
           if (guest != null) ...[
             const SizedBox(height: 16),
             Text('Connection: ${guest.connection.name}'),
-            Text(guest.receivedTrack ? 'Remote track received — audible output unverified.'
+            Text(guest.closed ? 'Membership ended; reconnect explicitly.' : guest.listening ? 'Listening authorized — audible output unverified.' : guest.receivedTrack ? 'Track received; listening paused until authorized.'
                 : 'Waiting for guide audio track.'),
             if (guest.statusUnavailable) const Text('Room status unavailable. Rejoin if needed.'),
             if (guest.remote != null)
               Text(guest.remote!.hostMuted ? 'Guide microphone muted' : 'Guide microphone enabled'),
-            FilledButton(onPressed: _busy ? null : () => guest.setMuted(!guest.muted),
+            FilledButton(onPressed: _busy || guest.closed ? null : () => guest.setMuted(!guest.muted),
               child: Text(guest.muted ? 'Resume local listening' : 'Mute local listening')),
-            if (widget.enableCoordination)
+            if (!guest.closed) AudioDiagnosticsPanel(key: ObjectKey(guest), read: guest.readAudioStats),
+            if (widget.enableCoordination && !guest.closed)
               GuestCoordinationPanel(guest: guest),
             if (widget.enableVisual && guest.videoAllowed && !guest.videoActive)
               OutlinedButton(onPressed: _busy ? null : () => _visualAction(guest.startVideo),
@@ -343,10 +366,9 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
               child: const Text('Reconnect (new membership)')),
           ],
           if (host != null || guest != null || assistant != null)
-            OutlinedButton(onPressed: assistant != null && _busy
-                ? () => unawaited(assistant.close()) : _busy ? null : _stop,
+            OutlinedButton(onPressed: _closing ? null : () => unawaited(_stop()),
               child: Text(host != null ? 'End room' : assistant != null ? 'End camera access' : 'Leave room')),
-          if (_busy) const LinearProgressIndicator(),
+          if (_busy || _closing) const LinearProgressIndicator(),
         ],
       ),
     );

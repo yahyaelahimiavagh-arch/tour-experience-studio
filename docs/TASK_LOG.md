@@ -139,3 +139,14 @@ PR #9 merged at `8ba41441d872a320ef5c83dfb834015610d09830`. Final CI run 5213279
 No external service, paid API or distribution artifact. P01/P03 native actual soundtrack injection remains open. Next: P09 pilot hardening source and measured-proof preparation.
 
 PR #10 merged at `8db58a9c9603ff9b11fa13b5b12829be280e7de7`. CI run 52135118421 passed: Flutter analyzer no issues, 78 Dart tests passed (7 new online authority, SDP/HTTPS/ICE, synthetic 4-room/20-member bounds, lease/invite isolation, real loopback HTTP with fake media controller, redirect and ephemeral HTTPS certificate trust tests); Android read-only capture host test and C++ mixer tests passed. HTTPS fixture accepted only by test client configured with its ephemeral trust root; default online client rejected the untrusted cert. Source trial only, no public endpoint, WAN/native ICE/media/actual load measured, no pricing quote or paid commitment. P01/P03 mix injection and P07 partial localization remain open. P08 source gate complete with all physical/production gates carried forward.
+
+## P09 — controlled pilot hardening
+
+| Task | Status | Evidence / remaining verification |
+|---|---|---|
+| P09-T01 | Source implementation; CI pending | Explicit pilot workspace and controlled device preflight; physical devices and authorized runner pending. |
+| P09-T02 | Source implementation; CI pending | Opt-in bounded numeric receiver telemetry and manual evidence; actual mouth-to-ear delay, visual lag, resource and capacity measurements unmeasured. |
+| P09-T03 | Source implementation; field pending | Controlled sequence, separate development screens and observation sheet. Integrated route-to-live-mix and actual field trial blocked. |
+| P09-T04 | Source implementation; CI pending | Local receive authorization and lifecycle gate, invalidation of late starts, independent source cleanup, regression tests for mixed unknown/degraded voice policy. Physical verification pending. |
+
+Native C++ mixer unit checks passed locally. Flutter and resolved plugin source checks require the CI environment; no physical tests performed. No APK/AAB/IPA or paid service. P01/P03 native actual soundtrack injection, integrated runtime, P07 app-wide localization and all device-dependent gates remain open.

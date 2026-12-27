@@ -31,29 +31,31 @@ VoiceHealth classifyVoiceMetrics(Iterable<Map<dynamic, dynamic>> reports) {
 }
 
 /// One sample per polling interval; worst connected guest determines policy.
-/// Two degraded samples lower the budget; two more suspend optional visual.
+/// Two degraded or unknown samples lower the budget; two more suspend optional visual.
 /// Three unknown samples suspend rather than pretending audio is healthy.
 /// Severe conditions suspend immediately. Manual reset is local only.
 class VoicePriority {
   VisualQuality quality = VisualQuality.standard;
-  int _bad = 0, _unknown = 0;
+  int _unsafe = 0, _unknown = 0;
   bool observe(Iterable<VoiceHealth> health) {
     final samples = health.toList(growable: false);
     if (samples.isEmpty || quality == VisualQuality.voiceOnly) return false;
     final previous = quality;
     if (samples.contains(VoiceHealth.severe)) {
       quality = VisualQuality.voiceOnly;
-    } else if (samples.contains(VoiceHealth.degraded)) {
-      _unknown = 0;
-      if (++_bad >= 2) {
+    } else if (samples.contains(VoiceHealth.degraded) || samples.contains(VoiceHealth.unknown)) {
+      _unsafe++;
+      if (samples.contains(VoiceHealth.unknown)) {
+        _unknown++;
+      } else { _unknown = 0; }
+      if (_unknown >= 3) {
+        quality = VisualQuality.voiceOnly;
+      } else if (_unsafe >= 2) {
         quality = quality == VisualQuality.standard ? VisualQuality.reduced : VisualQuality.voiceOnly;
-        _bad = 0;
+        _unsafe = 0;
       }
-    } else if (samples.contains(VoiceHealth.unknown)) {
-      _bad = 0;
-      if (++_unknown >= 3) quality = VisualQuality.voiceOnly;
     } else {
-      _bad = 0;
+      _unsafe = 0;
       _unknown = 0;
     }
     return previous != quality;
@@ -61,7 +63,7 @@ class VoicePriority {
 
   void reset() {
     quality = VisualQuality.standard;
-    _bad = 0;
+    _unsafe = 0;
     _unknown = 0;
   }
 }
