@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-/// GPS readings are supplied by a future opt-in location adapter. Time is a
+/// GPS readings are supplied by an opt-in location adapter. Time is a
 /// monotonic session clock (not wall clock). No reading is saved to disk.
 class SceneFix {
   const SceneFix({required this.latitude, required this.longitude,
@@ -102,6 +102,11 @@ class SceneEngine {
 
   /// Call from a director-session timer even if the OS stops providing fixes.
   void tick(int nowMs) { _advance(nowMs); }
+
+  /// Invalidate uncertain/stale observations without discarding manual prompts.
+  void clearLocationFix(int nowMs) {
+    if (_advance(nowMs)) _invalidateLocation();
+  }
 
   void _invalidateLocation() {
     if (_pending?.origin == CueOrigin.location) _pending = null;

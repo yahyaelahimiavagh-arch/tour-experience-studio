@@ -63,3 +63,13 @@ P03 PR #3 merged at `a70a5b77a9d22b38d737eebe071bcf4861767633`. CI run 521197541
 No APK/AAB/IPA, paid dependency, media asset, device proof or live playback. Next: GPS adapter and route visualization; retain the outbound mixer gate.
 
 PR #4 merged at `1a1b09cc06a1f8be2a03d4e1c5ce84351550873a`. Source checks run 52124433156 passed: Flutter analyzer reported no issues; existing Dart suite plus six scene-engine tests passed; Android read-only capture probe host callback test passed against the resolved plugin adapter/controller and signature-only factory fixture; native DSP tests passed. Device GPS, map, cue playback, JNI and actual outbound mixing are unverified/unimplemented as scoped above. No app package.
+
+## P04 — foreground location and offline route view follow-up
+
+| Task | Status | Evidence / remaining verification |
+|---|---|---|
+| P04-T02 | Source implemented; CI pending | Pinned geolocator foreground adapter, director-only opt-in lifecycle, cancellation generation, stale/poor/mocked sample rejection, timestamp anchoring, permission/service checks, in-memory-only current fix. Android/iOS runner permissions and physical location/airplane-mode checks pending. |
+| P04-T03 | Source implemented; CI pending | Provider-independent, synthetic ordered route and bounded north-up offline schematic, entrance/exit rings, selectable stops, director marker and list fallback. Not street basemap/navigation; persistent route data P05. |
+| P04-T04 | Partial | Development route screen now exposes exact-prompt manual/GPS suggestion, approval/skip and honest playback-unavailable state. Real studio cue and authority integration remain open. |
+
+No paid cloud/maps service, location data persistence/upload, native runner or distributable artifact. P01-T03 remains mic-only. Next: source validation, P05 versioned manifest/route preparation and source-safe approved cue integration.
