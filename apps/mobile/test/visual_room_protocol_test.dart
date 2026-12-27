@@ -1,7 +1,7 @@
 import 'dart:io';
-import 'package:tour_experience_studio/visual/still_import.dart';
+import 'dart:convert';
+import 'package:tour_experience_studio/visual/still_media.dart';
 import 'package:tour_experience_studio/visual/voice_priority.dart';
-import 'still_media_test.dart' show syntheticPng;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tour_experience_studio/domain.dart';
 import 'package:tour_experience_studio/session/lan_room_protocol.dart';
@@ -11,7 +11,6 @@ import 'lan_room_protocol_test.dart' show FakeMedia, rawPost;
 import 'visual_room_test.dart' show FakeVisualMedia, fault, sendVideo, receiveVideo;
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
   test('loopback assistant grant, direct guest SDP exchange, pause and voice-first removal', () async {
     final authority = RoomAuthority();
     final audio = FakeMedia();
@@ -85,7 +84,7 @@ void main() {
       media.signal!(CameraMediaSignal.ready);
       visual.select(camera.sourceId);
       final ticket = await guest.videoOffer(member);
-      final image = await normalizeStill(await syntheticPng(), rightsConfirmed: true);
+      final image = ApprovedStill.normalized(base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNwiigEAAHrAQzZGoeBAAAAAElFTkSuQmCC'), rightsConfirmed: true);
       visual.selectStill(image);
       final status = await guest.status(member);
       expect(status.stillSelected, isTrue);
