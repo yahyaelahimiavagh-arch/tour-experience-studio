@@ -9,6 +9,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # Resolved and source-checked with Flutter 3.50.4 in P01.
+  flutter_webrtc: 1.8.0
 
 dev_dependencies:
   flutter_test:

@@ -37,3 +37,7 @@ The Flutter platform runner projects will be generated with the validated SDK af
 Only public-safe implementation and engineering notes belong here. No credentials, vendor tokens, traveler data, private business strategy, or media without verified rights. No copying proprietary product assets or designs.
 
 The working project name does not imply final branding. A license and distribution decision remain to be recorded.
+
+## P01 feasibility work
+
+See [the local media feasibility notes](docs/architecture/p01-feasibility.md). The optional source-only test harness is disabled by default, and its LAN/audio behavior remains unverified on devices. Native DSP unit tests: `sh scripts/test-native-mixer.sh`. The mixer is not yet integrated into the outbound WebRTC source.
