@@ -131,9 +131,11 @@ PR #9 merged at `8ba41441d872a320ef5c83dfb834015610d09830`. Final CI run 5213279
 
 | Task | Status | Evidence / remaining verification |
 |---|---|---|
-| P08-T01 | Source implemented; CI pending | Separate HTTPS trial signaling service and ephemeral room/guest authority, runtime operator secret, strict DTLS audio-only SDP, scoped tokens, lease and size/rate bounds, no default service. Production identity/security audit and deployment remain pending. |
+| P08-T01 | Source checks passed; device pending | Separate HTTPS trial signaling service and ephemeral room/guest authority, runtime operator secret, strict DTLS audio-only SDP, scoped tokens, lease and size/rate bounds, no default service. Production identity/security audit and deployment remain pending. |
 | P08-T02 | Source comparison | Direct peer / TURN / SFU / buffered distribution tradeoffs and illustrative bandwidth assumptions; no current vendor pricing or contract. Measured requirements and cost decision pending. |
-| P08-T03 | Source implemented; CI pending | Explicit separate online mic-only director/listener UI and WebRTC adapters, operator ICE config, no auto failover, independent LAN. Real WAN/CGNAT/ICE/native playback and integrated music/visual/coordination remain pending. |
-| P08-T04 | Source tests pending | Synthetic capacity/lease, actual loopback signaling with fake media, TLS fixture and redirect/credential isolation; actual load/latency/reconnect unverified. |
+| P08-T03 | Source checks passed; device pending | Explicit separate online mic-only director/listener UI and WebRTC adapters, operator ICE config, no auto failover, independent LAN. Real WAN/CGNAT/ICE/native playback and integrated music/visual/coordination remain pending. |
+| P08-T04 | Source checks passed; field measurements pending | Synthetic capacity/lease, actual loopback signaling with fake media, TLS fixture and redirect/credential isolation; actual load/latency/reconnect unverified. |
 
 No external service, paid API or distribution artifact. P01/P03 native actual soundtrack injection remains open. Next: P09 pilot hardening source and measured-proof preparation.
+
+PR #10 merged at `8db58a9c9603ff9b11fa13b5b12829be280e7de7`. CI run 52135118421 passed: Flutter analyzer no issues, 78 Dart tests passed (7 new online authority, SDP/HTTPS/ICE, synthetic 4-room/20-member bounds, lease/invite isolation, real loopback HTTP with fake media controller, redirect and ephemeral HTTPS certificate trust tests); Android read-only capture host test and C++ mixer tests passed. HTTPS fixture accepted only by test client configured with its ephemeral trust root; default online client rejected the untrusted cert. Source trial only, no public endpoint, WAN/native ICE/media/actual load measured, no pricing quote or paid commitment. P01/P03 mix injection and P07 partial localization remain open. P08 source gate complete with all physical/production gates carried forward.
