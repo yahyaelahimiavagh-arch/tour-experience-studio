@@ -1,0 +1,48 @@
+# P10 — source-only beta readiness
+
+Status: preparation, not an approved beta or installation package. The owner has requested source development without APK/AAB/IPA, signing, release, deployment or paid infrastructure. The source-only flag does not substitute for an audited production entry and distribution pipeline. No store approval is implied.
+
+## T01 — privacy and asset rights / data lifecycle
+
+| Data category | Source behavior | Required production verification |
+|---|---|---|
+| Guide mic and optional contributor camera | Explicit start or grant; live media only; foreground checks, independent stop, short leases, no recording implementation | Native OS indicators, audio route, interruption/denial, hardware shutdown, permission prompts, visibility and actual capture lifecycle |
+| LAN session credentials, signaling, group notices/questions | In-memory scoped room authority, LAN test traffic, no durable user accounts or automatic uploads | LAN HTTP is plaintext control traffic on trusted test Wi-Fi, not a public security boundary; authenticate transport and roles, audit abuse/revocation and expiry before real groups |
+| Online voice | Separate HTTPS signaling trial, runtime operator credentials and ICE; no default server, optional relay addresses configured by operator | Deployed host, actual metadata/log practices, processor/retention disclosure, identity, authentication, abuse controls, security review, network and capacity proof |
+| Guest location | Explicit opt-in foreground approximate recent coordinate with revoke and expiry; director sees limited current group information; no location history | Test denial/revoke/background behavior; no background tracking entitlement; judge actual retention and necessity, device/network behavior and final consent text |
+| Route definitions | App-private support directory, versioned JSON contains operator-entered titles, stops, notes and locations. Explicit route erasure deletes all revisions and matching stages (including damaged head) under writer lock after head recheck | No traveler data in route notes; validate backup exclusion/migration, data deletion, device encryption and native storage path. No claim of forensic secure erasure or recovery prevention |
+| Local audio copy | User-picked rights-confirmed WAV; local metadata records declared rights, private reference, timestamp and hash. Withdrawal removes local audio and metadata and interrupted copies, preserving original file. Routes keep their references but verification and cue preflight reject missing/changed audio | Declaration is not legal proof: actual rights to work **and** recording and group distribution; no default tracks, entitlement or automated copyright assurance. Test media revocation in real native program runtime |
+| Educational still | Explicit permission confirmation, bounded normalization and volatile selected image, no durable photo library | Verify native picker, captured content consent, visual/grant shutdown and sharing limits |
+| Diagnostics/support | Numeric opted-in receiver telemetry; pilot evidence in memory; enum-only reviewed clipboard issue summary, no automatic send, no raw logs, names, network addresses, route or filename | Verify third-party SDK/native logging and backups, crash behavior, reporting destination and final privacy notices; device clipboard is outside app after copy |
+
+Local data controls are in Route preparation: route action > Delete all versions and Manage local audio > Remove local copy. Both require confirmation. Route deletion is irreversible **within the app**; it is not transactional multi-file secure erasure. An I/O failure can leave a partial deletion; refresh the list and retry. Matching direct file links are removed, never followed into their target. Unexpected directories are refused. A stage-only route without a catalogued revision is not exposed as a route; a later authorized device-data reset may be necessary after interrupted storage. The app never deletes the original picked WAV. Stale historical route references remain visible until edited/deleted. File deletion does not revoke already-buffered native audio: the integrated runtime must stop/verify cue use before rights withdrawal during a live session. Current management UI is outside the room and no outgoing soundtrack path exists.
+
+Support output is structural only: no arbitrary text, IDs, network reachability, exact locations, timestamps, device model, credentials, invitations, metadata, raw diagnostics or stack traces. It is not sent or logged. Numeric diagnostics and unverified field evidence remain separate opt-in exports. The operator chooses if/how to share privately; public issues must not include personal/traveler records. No automatic crash analytics introduced.
+
+## T02 — resource and distribution preparation
+
+Conservative design limits, not measured device requirements:
+- 32 MiB per mono 48 kHz PCM16 WAV (existing); 256 MiB for known local audio files including partial/orphan copies, reserve up to 8 KiB per new manifest, maximum 128 recognized asset IDs. Import and removal serialize with cross-instance isolate guard and exclusive writer file lock. New imports rejected before stream open if quota exceeded. Source length enforced during import, manifests/hash read with bounded streams, reject direct file symlinks for verify, limit WAV chunk count to 4096. No automatic deletion to make room.
+- Max route file 256 KiB and 100 stops (existing); conservative new-save cap of 256 recognized revision/stage files or 32 MiB, no automatic pruning. Damaged and partial files count against limits. Remove unneeded routes explicitly. Existing larger libraries are not silently removed. These folders are app-private, not a sandbox against a compromised OS or other writers.
+- Existing five local members, capped video viewers, voice priority, explicit control-plane throttles and bounded telemetry. These are software guardrails, not a proven supported tour size. Test P09 protocol on actual phones; test memory, battery, thermal, low-end and network behavior with visual relays disabled before allowing larger groups.
+
+Native Android/iOS project runners are not present at this source gate. Before any authorized package, determine app identity/version/signing privately, actual native permission declarations (mic, camera, local network/network, foreground location, limited file picker as needed), OS background policy and audio focus, storage/backup flags, supported devices and accessibility/localization. Then inspect the final dependency/SDK inventory and current official store policies against the actual compiled app, permission uses, data safety and privacy disclosures, content rights, supported OS/architecture, tests and distribution channel. These policies and technical requirements have **not** been verified live here, and no store listing or compliance claim is prepared. No Android/iOS binary or signing material.
+
+## T03 — support, regression and rollback
+
+- The pilot workspace has a read-only readiness page. Blockers are not toggles or derived from operator-entered observations. The issue summary requires explicit area and symptom selection; default frequency unknown. Review before clipboard copy; no sending.
+- Source CI checks add a path-name guard for common private artifacts, signing/config files, distributables, imported audio/video or build output; it prints counts, not sensitive paths. This is not a secret scanner or rights audit and cannot detect protected content disguised as source. Code review and secret/content scanning remain necessary before release. No CI package/sign/deploy.
+- On an incident, end the room, invalidate invitations/leases, prevent optional video and GPS, leave and explicitly rejoin only if authorized. If online deployment is eventually approved, disable its endpoint/credentials when required. Do not auto-reconnect/auto-resume a withdrawn source. A privacy or capture incident blocks distribution.
+- Source rollback: identify the last reviewed commit and revert the offending PR on a new branch; re-run source and physical regression tests. Never force-push or automatically remove saved user content. A native release rollback/data migration plan must be approved and tested once there is a real package, distribution infrastructure and schema migration; no remote release has occurred. Local route history is read-only revision inspection, not automatic rollback.
+
+## T04 — package authorization and outstanding gates
+
+No package. Require explicit authorization of the specific test artifact following a review of outstanding gates. Source readiness page always blocks package in this baseline:
+1. P01/P03 actual mic + permitted soundtrack mixed before outgoing transport, audible at guest, voice ducking/fades/limiter/mute with actual native adapters.
+2. Real integrated director/assistant/guest program and route-approved cues; runtime location/visual coordination, not disconnected development screens.
+3. Native Android/iOS runners and verified OS permissions/lifecycle.
+4. Physical WAN-free and online media, interruption/security/privacy, capacity/latency and resource evidence.
+5. Production transport/identity/abuse and privacy/rights review, app-wide localization/accessibility and current store requirements.
+6. Owner authorization. No paid service or signing commitment.
+
+Next engineering priority is a bounded source integration follow-up for P01/P03 and P04/P05, not conditional P11 features or a beta package. If a native proof cannot be established without a test runner, explain the exact bounded runner needed to the owner rather than relabeling source checks as finished hardware proof.

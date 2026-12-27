@@ -18,6 +18,20 @@ class WavInfo {
 }
 
 const maxAudioAssetBytes = 32 * 1024 * 1024;
+const maxAudioLibraryBytes = 256 * 1024 * 1024;
+const maxAudioLibraryEntries = 128;
+
+class AudioLibraryFull implements Exception {
+  const AudioLibraryFull();
+}
+
+class AudioLibraryEntry {
+  const AudioLibraryEntry(this.id, this.metadata);
+  final String id;
+  // Null includes orphan/incomplete, damaged and inaccessible entries.
+  final AudioAsset? metadata;
+}
+
 
 String _chunkName(Uint8List bytes, [int offset = 0]) =>
     String.fromCharCodes(bytes.skip(offset).take(4));
@@ -38,10 +52,11 @@ Future<WavInfo> inspectWav(File file) async {
     }
     final riffSize = ByteData.sublistView(header).getUint32(4, Endian.little);
     if (riffSize + 8 != length) throw const FormatException('Invalid RIFF length');
-    var offset = 12;
+    var offset = 12, chunks = 0;
     var formatSeen = false;
     WavInfo? info;
     while (offset + 8 <= length) {
+      if (++chunks > 4096) throw const FormatException('Too many WAV chunks');
       await input.setPosition(offset);
       final chunk = await input.read(8);
       if (chunk.length != 8) throw const FormatException('Truncated chunk');
@@ -156,6 +171,67 @@ class VerifiedAudioAsset {
 class AuthorizedAudioStore {
   AuthorizedAudioStore(this.root);
   final Directory root;
+  static final Set<String> _activeRoots = {};
+  static final _ownedName = RegExp(r'^([a-f0-9]{32})\.(wav|json)(?:\.part)?$');
+
+  Future<void> _requireNotLink() async {
+    if (await FileSystemEntity.type(root.path, followLinks: false) == FileSystemEntityType.link) {
+      throw const FormatException('Audio library is not a regular directory');
+    }
+  }
+
+  Future<T> _write<T>(Future<T> Function() operation) async {
+    await _requireNotLink();
+    await root.create(recursive: true);
+    final canonical = await root.resolveSymbolicLinks();
+    if (!_activeRoots.add(canonical)) throw StateError('Audio library is busy');
+    RandomAccessFile? lock;
+    try {
+      final file = File('${root.path}${Platform.pathSeparator}.writer-lock');
+      final type = await FileSystemEntity.type(file.path, followLinks: false);
+      if (type != FileSystemEntityType.notFound && type != FileSystemEntityType.file) {
+        throw const FormatException('Invalid audio library lock');
+      }
+      lock = await file.open(mode: FileMode.append);
+      await lock.lock(FileLock.exclusive);
+      return await operation();
+    } finally {
+      try { await lock?.close(); } finally { _activeRoots.remove(canonical); }
+    }
+  }
+
+  Future<void> _requireCapacity(int addition) async {
+    var bytes = 0;
+    final ids = <String>{};
+    await for (final item in root.list(followLinks: false)) {
+      final filename = item.uri.pathSegments.where((s) => s.isNotEmpty).last;
+      final match = _ownedName.firstMatch(filename);
+      if (match == null) continue;
+      ids.add(match.group(1)!);
+      if (item is File) bytes += await item.length();
+      // Include orphan/partial files; reserve the new manifest's full bound.
+      if (ids.length >= maxAudioLibraryEntries || bytes + addition + 8192 > maxAudioLibraryBytes) {
+        throw const AudioLibraryFull();
+      }
+    }
+  }
+
+  Future<void> _requireRegular(File file) async {
+    if (await FileSystemEntity.type(file.path, followLinks: false) != FileSystemEntityType.file) {
+      throw const FormatException('Asset file missing or not regular');
+    }
+  }
+
+  Stream<List<int>> _boundedRead(File file, int limit) async* {
+    await _requireNotLink();
+    await _requireRegular(file);
+    var size = 0;
+    await for (final chunk in file.openRead()) {
+      size += chunk.length;
+      if (size > limit) throw const FormatException('Asset exceeds size limit');
+      yield chunk;
+    }
+  }
 
   File _wav(String id) {
     if (!_safeId(id)) throw const FormatException('Invalid asset ID');
@@ -167,7 +243,7 @@ class AuthorizedAudioStore {
     return File('${root.path}${Platform.pathSeparator}$id.json');
   }
 
-  Future<String> _hash(File file) async => (await sha256.bind(file.openRead()).first).toString();
+  Future<String> _hash(File file) async => (await sha256.bind(_boundedRead(file, maxAudioAssetBytes)).first).toString();
 
   Future<AudioAsset> importWav({
     required File source,
@@ -199,56 +275,59 @@ class AuthorizedAudioStore {
     if (declaredLength < 44 || declaredLength > maxAudioAssetBytes) {
       throw const FormatException('Audio file size outside the supported range');
     }
-    await root.create(recursive: true);
-    final id = _assetId();
-    final target = _wav(id);
-    final manifest = _manifest(id);
-    final stage = File('${target.path}.part');
-    final metadataStage = File('${manifest.path}.part');
-    if (await target.exists() || await manifest.exists() || await stage.exists() ||
-        await metadataStage.exists()) {
-      throw StateError('Asset storage identity collision');
-    }
-    var completed = false;
-    try {
-      var count = 0;
-      final output = await stage.open(mode: FileMode.write);
+    return _write(() async {
+      await _requireCapacity(declaredLength);
+      final id = _assetId();
+      final target = _wav(id);
+      final manifest = _manifest(id);
+      final stage = File('${target.path}.part');
+      final metadataStage = File('${manifest.path}.part');
+      if (await target.exists() || await manifest.exists() || await stage.exists() ||
+          await metadataStage.exists()) {
+        throw StateError('Asset storage identity collision');
+      }
+      var completed = false;
       try {
-        await for (final chunk in source()) {
-          count += chunk.length;
-          if (count > maxAudioAssetBytes) throw const FormatException('Audio file too large');
-          await output.writeFrom(chunk);
+        var count = 0;
+        final output = await stage.open(mode: FileMode.write);
+        try {
+          await for (final chunk in source()) {
+            count += chunk.length;
+            if (count > declaredLength) throw const FormatException('Audio source exceeds declared length');
+            await output.writeFrom(chunk);
+          }
+          await output.flush();
+        } finally {
+          await output.close();
         }
-        await output.flush();
+        if (count != declaredLength) throw const FormatException('Audio source length changed');
+        final info = await inspectWav(stage);
+        final asset = AudioAsset._(
+          id: id, title: cleanTitle, rights: rights, rightsReference: reference,
+          sha256Hex: await _hash(stage), byteLength: count, wav: info,
+          importedUtc: DateTime.now().toUtc(),
+        );
+        await metadataStage.writeAsString(jsonEncode(asset.toJson()), flush: true);
+        await stage.rename(target.path);
+        await metadataStage.rename(manifest.path);
+        completed = true;
+        return asset;
       } finally {
-        await output.close();
-      }
-      if (count != declaredLength) throw const FormatException('Audio source length changed');
-      final info = await inspectWav(stage);
-      final asset = AudioAsset._(
-        id: id, title: cleanTitle, rights: rights, rightsReference: reference,
-        sha256Hex: await _hash(stage), byteLength: count, wav: info,
-        importedUtc: DateTime.now().toUtc(),
-      );
-      await metadataStage.writeAsString(jsonEncode(asset.toJson()), flush: true);
-      await stage.rename(target.path);
-      await metadataStage.rename(manifest.path);
-      completed = true;
-      return asset;
-    } finally {
-      if (!completed) {
-        for (final file in [stage, metadataStage, target, manifest]) {
-          if (await file.exists()) await file.delete();
+        if (!completed) {
+          for (final file in [stage, metadataStage, target, manifest]) {
+            if (await file.exists()) await file.delete();
+          }
         }
       }
-    }
+    });
   }
 
   Future<AudioAsset> metadata(String id) async {
     final file = _manifest(id);
-    final length = await file.length();
-    if (length < 1 || length > 8192) throw const FormatException('Invalid manifest size');
-    final data = jsonDecode(await file.readAsString());
+    final bytes = <int>[];
+    await for (final chunk in _boundedRead(file, 8192)) { bytes.addAll(chunk); }
+    if (bytes.isEmpty) throw const FormatException('Invalid manifest size');
+    final data = jsonDecode(utf8.decode(bytes));
     if (data is! Map<String, dynamic>) throw const FormatException('Invalid asset manifest');
     final asset = AudioAsset.fromJson(data);
     if (asset.id != id) throw const FormatException('Asset identity mismatch');
@@ -257,6 +336,7 @@ class AuthorizedAudioStore {
 
   Future<List<AudioAsset>> list() async {
     if (!await root.exists()) return const [];
+    await _requireNotLink();
     final assets = <AudioAsset>[];
     await for (final item in root.list(followLinks: false)) {
       if (item is! File) continue;
@@ -277,6 +357,7 @@ class AuthorizedAudioStore {
   Future<VerifiedAudioAsset> verify(String id) async {
     final asset = await metadata(id);
     final file = _wav(id);
+    await _requireRegular(file);
     if (await file.length() != asset.byteLength || await _hash(file) != asset.sha256Hex) {
       throw const FormatException('Audio asset integrity check failed');
     }
@@ -287,9 +368,45 @@ class AuthorizedAudioStore {
     return VerifiedAudioAsset._(asset, file);
   }
 
-  Future<void> remove(String id) async {
-    for (final file in [_manifest(id), _wav(id)]) {
-      if (await file.exists()) await file.delete();
+  /// Inventory includes incomplete imports and damaged manifests, so
+  /// operators can remove them without reading or trusting their contents.
+  Future<List<AudioLibraryEntry>> inventory() async {
+    if (!await root.exists()) return const [];
+    await _requireNotLink();
+    final ids = <String>{};
+    await for (final item in root.list(followLinks: false)) {
+      final match = _ownedName.firstMatch(item.uri.pathSegments.where((s) => s.isNotEmpty).last);
+      if (match != null) ids.add(match.group(1)!);
     }
+    final entries = <AudioLibraryEntry>[];
+    for (final id in ids.toList()..sort()) {
+      AudioAsset? asset;
+      try {
+        final candidate = await metadata(id);
+        final file = _wav(id);
+        await _requireRegular(file);
+        if (await file.length() == candidate.byteLength) asset = candidate;
+      } on FormatException { /* Removable damaged record. */ }
+      on FileSystemException { /* Removable missing record. */ }
+      entries.add(AudioLibraryEntry(id, asset));
+    }
+    return List.unmodifiable(entries);
+  }
+
+  /// Explicit rights withdrawal/storage removal. Saved route references
+  /// remain, but their cue verification must fail closed until edited.
+  /// Never delete the original picked file, nor follow symbolic links.
+  Future<void> remove(String id) async {
+    final files = [_manifest(id), _wav(id), File('${_manifest(id).path}.part'), File('${_wav(id).path}.part')];
+    await _write(() async {
+      final entries = <FileSystemEntity>[];
+      for (final file in files) {
+        final type = await FileSystemEntity.type(file.path, followLinks: false);
+        if (type == FileSystemEntityType.link) { entries.add(Link(file.path)); }
+        else if (type == FileSystemEntityType.file) { entries.add(file); }
+        else if (type != FileSystemEntityType.notFound) { throw const FormatException('Unexpected audio entry type'); }
+      }
+      for (final entry in entries) { await entry.delete(); }
+    });
   }
 }

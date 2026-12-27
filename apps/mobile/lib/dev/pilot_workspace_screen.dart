@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import '../pilot/pilot_evidence.dart';
 import 'online_room_screen.dart';
+import 'beta_readiness_screen.dart';
 import 'room_session_screen.dart';
 import 'route_preparation_screen.dart';
 import 'scene_route_screen.dart';
@@ -45,6 +46,11 @@ class _PilotWorkspaceScreenState extends State<PilotWorkspaceScreen> {
         trailing: const Icon(Icons.chevron_right),
         onTap: () => _open(PilotEvidenceScreen(evidence: _evidence)),
       ),
+      ListTile(contentPadding: EdgeInsets.zero,
+        title: const Text('Beta readiness & support'),
+        subtitle: const Text('Packaging blocked · privacy and issue summary'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => _open(const BetaReadinessScreen())),
     ])),
   );
 }

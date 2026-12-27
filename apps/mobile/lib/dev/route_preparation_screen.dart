@@ -9,6 +9,7 @@ import '../routes/route_cue_preflight.dart';
 import '../routes/route_workspace.dart';
 import '../studio/audio_assets.dart';
 import 'asset_import_dialog.dart';
+import 'audio_library_screen.dart';
 import 'route_stop_editor.dart';
 import 'scene_route_screen.dart';
 
@@ -24,7 +25,7 @@ class _RoutePreparationScreenState extends State<RoutePreparationScreen> {
   RouteWorkspace? _workspace;
   List<RouteCatalogEntry> _catalog = const [];
   bool _loading = true;
-  String? _error;
+  String? _error, _notice;
 
   @override
   void initState() {
@@ -72,11 +73,43 @@ class _RoutePreparationScreenState extends State<RoutePreparationScreen> {
     }
   }
 
+  Future<void> _delete(RouteCatalogEntry entry) async {
+    final workspace = _workspace;
+    if (workspace == null || _loading) return;
+    final confirm = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: const Text('Delete all route versions?'),
+      content: const Text('Every saved revision of this route, including earlier notes and stop locations, will be removed from the local library. Imported audio is separate and remains. This cannot be undone in the app.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Delete all versions')),
+      ],
+    ));
+    if (!mounted || confirm != true) return;
+    setState(() { _loading = true; _notice = null; });
+    var notice = 'All saved versions removed.';
+    try { await workspace.routes.deleteRoute(entry.id, expectedVersion: entry.version); }
+    on RouteRevisionConflict { notice = 'Route changed. Review the current version before deleting.'; }
+    catch (_) { notice = 'Deletion incomplete or unavailable. Review the refreshed list and retry.'; }
+    if (mounted) {
+      setState(() => _notice = notice);
+      await _load();
+    }
+  }
+
+  Future<void> _audioLibrary() async {
+    final workspace = _workspace;
+    if (workspace == null || _loading) return;
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+      builder: (_) => AudioLibraryScreen(store: workspace.audio)));
+    if (mounted) await _load();
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Route preparation')),
     body: ListView(padding: const EdgeInsets.all(20), children: [
-      const Text('Local route library · source preview'),
+      const Text('Local route library · source preview. Use no personal traveler details.'),
+      if (_notice != null) Semantics(liveRegion: true, child: Text(_notice!)),
       const SizedBox(height: 14),
       if (_loading) const Center(child: CircularProgressIndicator())
       else if (_error != null) ...[
@@ -86,14 +119,24 @@ class _RoutePreparationScreenState extends State<RoutePreparationScreen> {
           title: '', stops: const [])), icon: const Icon(Icons.add), label: const Text('New route')),
         OutlinedButton.icon(onPressed: () => _edit(syntheticDemoDraft()),
           icon: const Icon(Icons.route_outlined), label: const Text('Create sample route')),
+        OutlinedButton.icon(onPressed: _audioLibrary, icon: const Icon(Icons.library_music_outlined),
+          label: const Text('Manage local audio')),
         const SizedBox(height: 16),
         if (_catalog.isEmpty) const Text('No saved routes yet.'),
         for (final entry in _catalog) Card(child: ListTile(
           title: Text(entry.manifest?.title ?? 'Damaged route revision'),
           subtitle: Text('Version ${entry.version}${entry.damaged ? ' · unavailable' : ' · ${entry.manifest!.stops.length} stops'}'),
           onTap: entry.manifest == null ? null : () => _edit(entry.manifest!.toDraft()),
-          trailing: IconButton(tooltip: 'Version history', icon: const Icon(Icons.history),
-            onPressed: () => _history(entry)),
+          trailing: PopupMenuButton<String>(
+            tooltip: 'Route actions',
+            onSelected: (value) {
+              if (value == 'history') { _history(entry); }
+              else if (value == 'delete') { _delete(entry); }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'history', child: Text('Version history')),
+              PopupMenuItem(value: 'delete', child: Text('Delete all versions')),
+            ]),
         )),
       ],
     ]),
@@ -194,6 +237,8 @@ class _RouteDraftEditorState extends State<RouteDraftEditor> {
       });
     } on RouteRevisionConflict {
       if (mounted) setState(() => _message = 'Version conflict. Reopen the latest saved route before editing.');
+    } on RouteLibraryFull {
+      if (mounted) setState(() => _message = 'Route library limit reached. Delete an unneeded route and its history from the route library.');
     } on RouteAssetUnavailable catch (error) {
       if (mounted) setState(() => _message = 'Soundtrack missing or changed at stop: ${_stops.firstWhere((s) => s.id == error.stopId).title}.');
     } on FormatException {

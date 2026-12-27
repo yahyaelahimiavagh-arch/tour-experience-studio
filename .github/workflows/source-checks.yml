@@ -12,6 +12,8 @@ on:
       - 'tests/native/**'
       - 'scripts/test-native-mixer.sh'
       - 'scripts/inspect-webrtc-audio.py'
+      - 'scripts/check-source-release.py'
+      - '.gitignore'
   pull_request:
     paths:
       - 'apps/mobile/**'
@@ -23,6 +25,8 @@ on:
       - 'tests/native/**'
       - 'scripts/test-native-mixer.sh'
       - 'scripts/inspect-webrtc-audio.py'
+      - 'scripts/check-source-release.py'
+      - '.gitignore'
   workflow_dispatch:
 permissions:
   contents: read
@@ -54,5 +58,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - name: Source-only filename guard
+        run: python3 scripts/check-source-release.py
       - name: Native mixer unit tests
         run: sh scripts/test-native-mixer.sh

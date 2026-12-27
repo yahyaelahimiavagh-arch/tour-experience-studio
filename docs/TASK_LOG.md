@@ -152,3 +152,14 @@ PR #10 merged at `8db58a9c9603ff9b11fa13b5b12829be280e7de7`. CI run 52135118421 
 Native C++ mixer unit checks passed locally. Flutter and resolved plugin source checks require the CI environment; no physical tests performed. No APK/AAB/IPA or paid service. P01/P03 native actual soundtrack injection, integrated runtime, P07 app-wide localization and all device-dependent gates remain open.
 
 PR #11 merged at `18955428437e41e4a0129aeb24cf2686b7140db2`. CI run 52139996903 passed: Flutter analyzer no issues, 89 Dart tests passed (11 new numeric statistics, sampling generation, receive authorization, start cancellation, alternating unsafe voice priority, evidence and pilot entry widget tests); Android read-only capture host test and C++ mixer tests passed. Physical testing, integrated runtime and actual outbound soundtrack remain unverified. No APK/AAB/IPA. Next P10 source readiness with unresolved native/field gates carried forward.
+
+## P10 — source-only beta readiness
+
+| Task | Status | Evidence / remaining verification |
+|---|---|---|
+| P10-T01 | Source implementation; CI pending | Explicit delete all route revisions/matching partials with head check and writer lock; audio rights withdrawal including damaged/orphan copies; bounded reads and link checks. Native backups/secure erasure/production privacy and rights review unverified. |
+| P10-T02 | Source implementation; CI pending | New-save quota 256 route revision/stage files and 32 MiB; new audio imports 128 IDs/256 MiB, per-file limit retained, bounded stream/chunks, serialized asset mutation; path-name source guard. Actual native performance and current store review pending. |
+| P10-T03 | Source implementation; CI pending | Read-only blocked readiness screen and explicit enum-only issue clipboard export, privacy data inventory and incident/source rollback runbook. No automatic support upload, deployed rollback or native diagnostics audit. |
+| P10-T04 | Blocked / not requested | No APK/AAB/IPA: native outgoing soundtrack injection, integrated tour runtime, actual platform/device/network proof, production review and explicit owner package authorization required. |
+
+Local source filename-policy self-tests and scan, and native C++ mixer checks passed. Flutter checks require CI. No external service, paid API, package, release or store upload. P11 conditional expansion deferred until core integration and required evidence.

@@ -3,6 +3,13 @@ import 'dart:io';
 import '../studio/audio_assets.dart';
 import 'route_manifest.dart';
 
+const maxSavedRouteRevisions = 256;
+const maxRouteLibraryBytes = 32 * 1024 * 1024;
+
+class RouteLibraryFull implements Exception {
+  const RouteLibraryFull();
+}
+
 class RouteRevisionConflict implements Exception {
   const RouteRevisionConflict();
 }
@@ -20,7 +27,7 @@ class RouteCatalogEntry {
 
 /// Store immutable revisions in an app-private directory. One writer service
 /// on the app isolate; an isolate-local canonical-root guard protects multiple instances; an exclusive file lock also coordinates separate processes.
-/// No network requests, location history, overwrite/delete or arbitrary paths.
+/// No network requests, location history, implicit deletion or arbitrary paths.
 class LocalRouteStore {
   LocalRouteStore({required this.root, required this.audio});
   final Directory root;
@@ -40,6 +47,7 @@ class LocalRouteStore {
   Future<Map<String, List<int>>> _index() async {
     final index = <String, List<int>>{};
     if (!await root.exists()) return index;
+    await _requireNotLink();
     await for (final entry in root.list(followLinks: false)) {
       final name = entry.uri.pathSegments.where((s) => s.isNotEmpty).last;
       final match = _revisionName.firstMatch(name);
@@ -57,7 +65,14 @@ class LocalRouteStore {
     return List<int>.unmodifiable((await _index())[id] ?? <int>[]);
   }
 
+  Future<void> _requireNotLink() async {
+    if (await FileSystemEntity.type(root.path, followLinks: false) == FileSystemEntityType.link) {
+      throw const FormatException('Route library is not a regular directory');
+    }
+  }
+
   Future<RouteManifest> load(String id, int version) async {
+    await _requireNotLink();
     final file = _file(id, version);
     if (await FileSystemEntity.type(file.path, followLinks: false) != FileSystemEntityType.file) {
       throw const FormatException('Route revision missing or not a regular file');
@@ -114,50 +129,101 @@ class LocalRouteStore {
     }
   }
 
-  Future<RouteManifest> save(RouteDraft draft) async {
+  Future<T> _write<T>(Future<T> Function() operation) async {
     if (_saving) throw const RouteRevisionConflict();
     _saving = true;
     RandomAccessFile? lock;
-    File? stage;
     String? acquiredRoot;
     try {
-      // Validate early so invalid drafts create no route revision.
-      final candidate = RouteManifest(id: draft.id, version: draft.baseVersion + 1,
-        title: draft.title, stops: draft.stops);
-      final bytes = utf8.encode(jsonEncode(candidate.toJson()));
-      if (bytes.length > maxRouteBytes) throw const FormatException('Route too large');
+      await _requireNotLink();
       await root.create(recursive: true);
       final canonicalRoot = await root.resolveSymbolicLinks();
       if (!_activeRoots.add(canonicalRoot)) throw const RouteRevisionConflict();
       acquiredRoot = canonicalRoot;
       final lockFile = File('${root.path}${Platform.pathSeparator}.writer-lock');
+      final type = await FileSystemEntity.type(lockFile.path, followLinks: false);
+      if (type != FileSystemEntityType.notFound && type != FileSystemEntityType.file) {
+        throw const FormatException('Invalid route library lock');
+      }
       lock = await lockFile.open(mode: FileMode.append);
       await lock.lock(FileLock.exclusive);
-      final existing = await versions(draft.id);
-      if ((existing.isEmpty ? 0 : existing.first) != draft.baseVersion) {
-        throw const RouteRevisionConflict();
-      }
-      if (existing.isNotEmpty) await load(draft.id, existing.first); // Never extend a damaged head.
-      await verifyAssets(candidate);
-      final target = _file(candidate.id, candidate.version);
-      if (await FileSystemEntity.type(target.path, followLinks: false) != FileSystemEntityType.notFound) {
-        throw const RouteRevisionConflict();
-      }
-      stage = File('${target.path}.${newRouteId()}.part');
-      await stage.create(exclusive: true);
-      await stage.writeAsBytes(bytes, flush: true);
-      await stage.rename(target.path);
-      stage = null;
-      return candidate;
+      return await operation();
     } finally {
-      try {
-        if (stage != null && await stage.exists()) await stage.delete();
-      } finally {
-        try { await lock?.close(); } finally {
-          if (acquiredRoot != null) _activeRoots.remove(acquiredRoot);
-          _saving = false;
-        }
+      try { await lock?.close(); } finally {
+        if (acquiredRoot != null) _activeRoots.remove(acquiredRoot);
+        _saving = false;
       }
     }
+  }
+
+  Future<void> _requireCapacity(int addition) async {
+    var count = 0, bytes = 0;
+    final stageName = RegExp(r'^[a-z0-9][a-z0-9_-]{0,63}\.v[0-9]{6}\.json\.[a-z0-9_-]{1,64}\.part$');
+    await for (final item in root.list(followLinks: false)) {
+      final name = item.uri.pathSegments.where((s) => s.isNotEmpty).last;
+      if (!_revisionName.hasMatch(name) && !stageName.hasMatch(name)) continue;
+      count++;
+      if (item is File) bytes += await item.length();
+      if (count >= maxSavedRouteRevisions || bytes + addition > maxRouteLibraryBytes) {
+        throw const RouteLibraryFull();
+      }
+    }
+  }
+
+  Future<RouteManifest> save(RouteDraft draft) async {
+    final candidate = RouteManifest(id: draft.id, version: draft.baseVersion + 1,
+      title: draft.title, stops: draft.stops);
+    final bytes = utf8.encode(jsonEncode(candidate.toJson()));
+    if (bytes.length > maxRouteBytes) throw const FormatException('Route too large');
+    return _write(() async {
+      File? stage;
+      try {
+        final existing = await versions(draft.id);
+        if ((existing.isEmpty ? 0 : existing.first) != draft.baseVersion) {
+          throw const RouteRevisionConflict();
+        }
+        if (existing.isNotEmpty) await load(draft.id, existing.first);
+        await _requireCapacity(bytes.length);
+        await verifyAssets(candidate);
+        final target = _file(candidate.id, candidate.version);
+        if (await FileSystemEntity.type(target.path, followLinks: false) != FileSystemEntityType.notFound) {
+          throw const RouteRevisionConflict();
+        }
+        stage = File('${target.path}.${newRouteId()}.part');
+        await stage.create(exclusive: true);
+        await stage.writeAsBytes(bytes, flush: true);
+        await stage.rename(target.path);
+        stage = null;
+        return candidate;
+      } finally {
+        if (stage != null && await stage.exists()) await stage.delete();
+      }
+    });
+  }
+
+  /// Owner-requested erasure of all revisions (including a damaged head),
+  /// not a rollback. Recheck the exact head under the same writer lock.
+  /// Remove only owned route files/stages, never linked targets or audio.
+  /// An I/O failure may leave a partial deletion; callers must reload/retry.
+  Future<void> deleteRoute(String id, {required int expectedVersion}) async {
+    _name(id, expectedVersion);
+    await _write(() async {
+      final existing = await versions(id);
+      if (existing.isEmpty || existing.first != expectedVersion) {
+        throw const RouteRevisionConflict();
+      }
+      final prefix = RegExp('^' + RegExp.escape(id) + r'\.v[0-9]{6}\.json(?:\.[a-z0-9_-]{1,64}\.part)?$');
+      final entries = <FileSystemEntity>[];
+      await for (final item in root.list(followLinks: false)) {
+        final name = item.uri.pathSegments.where((s) => s.isNotEmpty).last;
+        if (!prefix.hasMatch(name)) continue;
+        if (item is! File && item is! Link) throw const FormatException('Unexpected route entry type');
+        entries.add(item);
+      }
+      // Validate the set before deleting any file. Do not traverse links.
+      for (final item in entries) {
+        await item.delete();
+      }
+    });
   }
 }
