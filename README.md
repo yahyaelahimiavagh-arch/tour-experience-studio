@@ -49,3 +49,7 @@ The next development-only source mode is documented in [P02 audio room](docs/arc
 ## P03 live audio studio
 
 See [the studio source and outbound-audio gate](docs/architecture/p03-live-audio-studio.md). The native two-deck DSP and PCM16 boundary are tested separately; P02 room audio remains microphone-only until a real WebRTC program source is integrated.
+
+## P04 scene rules
+
+See [location-aware scene rules](docs/architecture/p04-scene-engine.md). A deterministic director-only domain engine now suggests route cues after confident dwell, prioritizes overlapping scenes, invalidates stale prompts and supports offline manual choice. Real GPS, map rendering and actual studio playback are not connected yet. The Android capture-path follow-up remains a read-only diagnostic, not outbound injection.

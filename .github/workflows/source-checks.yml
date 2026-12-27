@@ -6,6 +6,9 @@ on:
       - 'apps/mobile/**'
       - '.github/workflows/source-checks.yml'
       - 'native/audio/**'
+      - 'native/android/**'
+      - 'tests/android/**'
+      - 'scripts/test-capture-probe.py'
       - 'tests/native/**'
       - 'scripts/test-native-mixer.sh'
       - 'scripts/inspect-webrtc-audio.py'
@@ -14,6 +17,9 @@ on:
       - 'apps/mobile/**'
       - '.github/workflows/source-checks.yml'
       - 'native/audio/**'
+      - 'native/android/**'
+      - 'tests/android/**'
+      - 'scripts/test-capture-probe.py'
       - 'tests/native/**'
       - 'scripts/test-native-mixer.sh'
       - 'scripts/inspect-webrtc-audio.py'
@@ -37,6 +43,8 @@ jobs:
         run: flutter pub get
       - name: Inspect resolved WebRTC audio interfaces
         run: python3 ../../scripts/inspect-webrtc-audio.py
+      - name: Host capture probe check
+        run: python3 ../../scripts/test-capture-probe.py
       - name: Analyze
         run: flutter analyze
       - name: Test
