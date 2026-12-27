@@ -1,5 +1,5 @@
-// ignore: deprecated_member_use
 import 'dart:async';
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import '../coordination/coordination_room.dart';
 import '../coordination/coordination_models.dart';

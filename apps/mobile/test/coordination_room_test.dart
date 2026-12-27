@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tour_experience_studio/coordination/coordination_room.dart';
-import 'package:tour_experience_studio/domain.dart';
 import 'package:tour_experience_studio/session/room_authority.dart';
 import 'visual_room_test.dart' show readyGuest, fault;
 
