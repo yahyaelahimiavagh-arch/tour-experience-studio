@@ -4,6 +4,9 @@ import 'dart:io';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../domain.dart';
+import '../pilot/listener_gate.dart';
+import '../pilot/audio_diagnostics.dart';
+import '../pilot/webrtc_diagnostics.dart';
 import '../coordination/coordination_room.dart';
 import '../coordination/coordination_models.dart';
 import '../coordination/guest_location_share.dart';
@@ -174,16 +177,24 @@ class LanRoomHost {
     int capacity = 5,
     bool enableVisual = false,
     bool enableCoordination = false,
+    bool Function()? stillAllowed,
   }) async {
     if (!isLanIpv4(address)) throw const FormatException('Private IPv4 required');
+    if (stillAllowed?.call() == false) throw StateError('Start cancelled');
     final authority = RoomAuthority(capacity: capacity);
     final media = await WebRtcRoomHostMedia.capture();
     final visualMedia = enableVisual ? WebRtcVisualHostMedia() : null;
     try {
+      if (stillAllowed?.call() == false) throw StateError('Start cancelled');
       final server = await LanRoomServer.start(
         address: address, authority: authority, media: media, onChange: onChange,
         visualMedia: visualMedia, enableCoordination: enableCoordination,
       );
+      if (stillAllowed?.call() == false) {
+        media.mute(true);
+        await server.close();
+        throw StateError('Start cancelled');
+      }
       return LanRoomHost._(server, media, visualMedia);
     } on Object {
       try { await visualMedia?.close(); } finally { await media.close(); }
@@ -201,6 +212,7 @@ class LanRoomHost {
   }
 
   Future<void> close() async {
+    if (_closed) return;
     _closed = true;
     _monitor?.cancel();
     // Disable the microphone before waiting for HTTP/peer disposal.
@@ -220,7 +232,14 @@ class LanRoomGuest {
   Timer? _heartbeat;
   bool _closed = false;
   bool _polling = false;
-  bool _muted = false;
+  final _listener = ListenerGate();
+  int _authorityEpoch = 0;
+  bool get closed => _closed;
+  bool get listening => _listener.listening;
+  Future<AudioRtpSnapshot?> readAudioStats() => _closed ? Future<AudioRtpSnapshot?>.value(null) : readInboundAudioStats(_peer);
+  void _syncListening() {
+    for (final track in _remoteTracks) { track.enabled = _listener.listening; }
+  }
   bool _statusUnavailable = false;
   ConnectionStatus _connection = ConnectionStatus.connecting;
   RoomRemoteStatus? _remote;
@@ -230,8 +249,15 @@ class LanRoomGuest {
   CoordinationSnapshot? get coordination => _remote?.coordination;
   bool _foreground = true;
   void coordinationForeground(bool value) {
+    if (_foreground != value) {
+      _authorityEpoch++;
+      _listener.statusLost();
+    }
     _foreground = value;
+    _listener.foreground = value;
+    _syncListening();
     _locationShare?.setForeground(value);
+    if (value && !_closed) unawaited(refresh());
   }
   Future<void> startLocationShare() async {
     final snapshot = coordination;
@@ -265,7 +291,7 @@ class LanRoomGuest {
   bool _stillLoading = false;
   ApprovedStill? get still => _still;
   bool get stillLoading => _stillLoading;
-  bool get stillAllowed => !_closed && _connection == ConnectionStatus.connected &&
+  bool get stillAllowed => !_closed && _foreground && _connection == ConnectionStatus.connected &&
     (_remote?.stillSelected ?? false) && !_statusUnavailable;
   void clearStill() {
     _stillGeneration++;
@@ -294,51 +320,73 @@ class LanRoomGuest {
   }
   bool get videoActive => _video != null && !_video!.closed;
   MediaStream? get videoStream => _video?.stream;
-  bool get videoAllowed => !_closed && _connection == ConnectionStatus.connected &&
+  bool get videoAllowed => !_closed && _foreground && _connection == ConnectionStatus.connected &&
       (_remote?.videoSelected ?? false) && !_statusUnavailable;
 
   ConnectionStatus get connection => _connection;
   RoomRemoteStatus? get remote => _remote;
   bool get statusUnavailable => _statusUnavailable;
-  bool get muted => _muted;
+  bool get muted => _listener.locallyMuted;
   bool get receivedTrack => _remoteTracks.isNotEmpty;
 
-  static Future<LanRoomGuest> join(String rawInvitation, {required void Function() onChange}) async {
+  static Future<LanRoomGuest> join(String rawInvitation, {required void Function() onChange, bool Function()? stillAllowed}) async {
     final invite = RoomInvite.parse(rawInvitation);
     final client = LanRoomClient(invite);
     GuestCredentials? credentials;
     RTCPeerConnection? peer;
+    LanRoomGuest? created;
     try {
+      if (stillAllowed?.call() == false) throw StateError('Join cancelled');
       final result = await client.join();
       credentials = result.credentials;
+      if (stillAllowed?.call() == false) throw StateError('Join cancelled');
       peer = await createLocalPeer();
-      final guest = LanRoomGuest._(client, credentials, peer, onChange);
+      final guest = created = LanRoomGuest._(client, credentials, peer, onChange);
+      if (stillAllowed?.call() == false) throw StateError('Join cancelled');
       peer.onConnectionState = (state) {
         if (guest._closed) return;
-        guest._connection = rtcStatus(state);
+        final connection = rtcStatus(state);
+        if (guest._connection != connection) {
+          guest._authorityEpoch++;
+          guest._listener.connection(connection);
+        }
+        guest._connection = connection;
+        guest._syncListening();
         if (guest._connection != ConnectionStatus.connected) {
           guest.clearStill();
           final share = guest._locationShare;
           if (share != null && share.active) unawaited(share.stop(unavailable: true));
           unawaited(guest.stopVideo());
         }
+        if (guest._connection == ConnectionStatus.connected) unawaited(guest.refresh());
         onChange();
       };
       peer.onTrack = (event) {
-        if (guest._closed || event.track.kind != 'audio') return;
+        event.track.enabled = false;
+        if (guest._closed) return;
+        if (event.track.kind != 'audio' || (guest._remoteTracks.isNotEmpty &&
+            !guest._remoteTracks.contains(event.track))) {
+          unawaited(guest.close());
+          return;
+        }
         if (!guest._remoteTracks.contains(event.track)) guest._remoteTracks.add(event.track);
-        event.track.enabled = !guest._muted;
+        guest._syncListening();
         onChange();
       };
       await peer.setRemoteDescription(RTCSessionDescription(result.offer, 'offer'));
       final answer = await localSdp(peer, await peer.createAnswer(<String, dynamic>{}));
+      if (guest._closed || stillAllowed?.call() == false) throw StateError('Join cancelled');
       await client.answer(credentials, answer);
+      if (guest._closed || stillAllowed?.call() == false) throw StateError('Join cancelled');
+      guest._listener.answerAccepted = true;
+      guest._syncListening();
       guest._heartbeat = Timer.periodic(const Duration(seconds: 8), (_) {
         unawaited(guest.refresh());
       });
       unawaited(guest.refresh());
       return guest;
     } on Object {
+      if (created != null) { await created.close(); rethrow; }
       try {
         if (credentials != null) await client.leave(credentials).timeout(const Duration(seconds: 3));
       } on Object { /* A dead host cannot revoke remotely; lease expires. */ }
@@ -351,9 +399,12 @@ class LanRoomGuest {
   Future<void> refresh() async {
     if (_closed || _polling) return;
     _polling = true;
+    final epoch = _authorityEpoch;
     try {
       final status = await _client.status(credentials);
-      if (!_closed) {
+      if (!_closed && epoch == _authorityEpoch) {
+        _listener.confirm(answered: status.answered, connection: status.connection, muted: status.hostMuted);
+        _syncListening();
         final previousEpoch = _remote?.videoEpoch;
         _remote = status;
         _statusUnavailable = false;
@@ -366,8 +417,14 @@ class LanRoomGuest {
           unawaited(stopVideo());
         }
       }
-    } on Object {
-      if (!_closed) {
+    } on Object catch (error) {
+      if (!_closed && epoch == _authorityEpoch) {
+        _listener.statusLost();
+        _syncListening();
+        if (error is RoomFault && (error.status == 401 || error.status == 410)) {
+          await close();
+          return;
+        }
         _statusUnavailable = true;
         _remote = null;
         _locationShare?.reconcile(null);
@@ -410,8 +467,8 @@ class LanRoomGuest {
 
   void setMuted(bool muted) {
     if (_closed) return;
-    _muted = muted;
-    for (final track in _remoteTracks) { track.enabled = !muted; }
+    _listener.locallyMuted = muted;
+    _syncListening();
     _onChange();
   }
 
@@ -420,6 +477,10 @@ class LanRoomGuest {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _listener.close();
+    _syncListening();
+    _remote = null;
+    _onChange();
     _heartbeat?.cancel();
     clearStill();
     final videoClose = stopVideo();

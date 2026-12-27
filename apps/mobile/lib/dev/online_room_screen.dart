@@ -5,6 +5,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../online/online_contract.dart';
 import '../online/online_session.dart';
 import '../online/online_webrtc.dart';
+import 'audio_diagnostics_panel.dart';
 
 /// Development-only explicit online entry, never automatically selected from
 /// local Wi-Fi mode. No bundled server URL, TURN credential or provisioning key.
@@ -19,7 +20,7 @@ class _OnlineRoomScreenState extends State<OnlineRoomScreen> with WidgetsBinding
       _turnUser = TextEditingController(), _turnSecret = TextEditingController();
   OnlineDirectorSession? _director;
   OnlineGuestSession? _guest;
-  bool _busy = false, _foreground = true;
+  bool _busy = false, _foreground = true, _disposed = false;
   int _generation = 0;
   String? _error;
   OnlineIceConfig _ice() => OnlineIceConfig(stun: _stun.text, turn: _turn.text,
@@ -27,7 +28,7 @@ class _OnlineRoomScreenState extends State<OnlineRoomScreen> with WidgetsBinding
 
   @override
   void initState() { super.initState(); WidgetsBinding.instance.addObserver(this); }
-  void _changed() { if (mounted) setState(() {}); }
+  void _changed() { if (mounted && !_disposed) setState(() {}); }
   Future<void> _start({required bool director}) async {
     if (_busy || !_foreground) return;
     final gen = ++_generation;
@@ -72,6 +73,7 @@ class _OnlineRoomScreenState extends State<OnlineRoomScreen> with WidgetsBinding
   }
   @override
   void dispose() {
+    _disposed = true;
     ++_generation;
     WidgetsBinding.instance.removeObserver(this);
     final director = _director, guest = _guest;
@@ -134,6 +136,8 @@ class _OnlineRoomScreenState extends State<OnlineRoomScreen> with WidgetsBinding
           if (!guest.closed)
             OutlinedButton(onPressed: () => guest.muteLocal(!guest.locallyMuted),
               child: Text(guest.locallyMuted ? 'Resume listening' : 'Mute listening')),
+          if (!guest.closed && guest.media is WebRtcOnlineGuestMedia)
+            AudioDiagnosticsPanel(key: ObjectKey(guest), read: (guest.media as WebRtcOnlineGuestMedia).readAudioStats),
           OutlinedButton(onPressed: () => unawaited(_stop()), child: const Text('Leave room')),
         ],
         if (_busy) const LinearProgressIndicator(),

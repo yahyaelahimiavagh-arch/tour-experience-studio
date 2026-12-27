@@ -1,5 +1,7 @@
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import '../domain.dart';
+import '../pilot/audio_diagnostics.dart';
+import '../pilot/webrtc_diagnostics.dart';
 import '../media/local_rtc_peer.dart';
 import '../session/webrtc_room.dart';
 import 'online_contract.dart';
@@ -13,6 +15,7 @@ class WebRtcOnlineGuestMedia implements OnlineGuestMedia {
   MediaStreamTrack? _track;
   bool _closed = false, _listening = false;
   bool get receivedTrack => _track != null;
+  Future<AudioRtpSnapshot?> readAudioStats() => _closed ? Future<AudioRtpSnapshot?>.value(null) : readInboundAudioStats(_peer);
 
   @override
   Future<String> answer(String offer, void Function() onLost) async {
