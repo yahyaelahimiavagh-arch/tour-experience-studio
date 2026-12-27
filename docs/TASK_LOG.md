@@ -192,3 +192,14 @@ PR #13 merged at `2799b2607f52bbc425ccdf73a2c92ceb4bdcd876`. CI run 52143021038 
 See [CORE-02 architecture](architecture/core-integration-02.md). This separately selected raw PCM lane does not inject into the WebRTC RTP audio track. No release, external music, paid service or physical proof.
 
 PR #14 merged at `72801caa9a3141cb24caf3c9e2c002c8cd354619`. CI run 52145417573 passed both jobs: Flutter analyzer no issues, 117 Dart tests passed (6 new packet/wrap, SDP restrictions, loopback mode/member authorization with fake media, typed source/cue controls and playback gate tests), Android read-only capture host check, actual host JNI bridge synthetic PCM test, Android plugin Java compilation against API 36 and Flutter embedding, native DSP/program tests and source-only filename guard. Java source compilation is not Gradle/NDK runner verification. No APK/AAB/IPA or device/WAN media proof. Next: complete bounded integration/validation planning, then one explicitly authorized integrated runner for field verification; do not claim product readiness or expand paid services. GitHub Actions reported Node.js 20 deprecation for checkout@v4; future maintenance item, not a test failure.
+
+## CORE-03 — bounded PCM flow / recovery
+
+| Task | Status | Evidence / remaining verification |
+|---|---|---|
+| CORE-03-T01 | Source candidate | Local sender pressure buckets and stale/backlog rejection; mute/connect generation gate, exact peer retirement. Missing device measurements; good local counters remain unknown delivery. |
+| CORE-03-T02 | Source candidate | Receiver per-authorization bounded counts, queue-admission watchdog and fresh-state refresh; terminal close and shared cleanup with explicit rejoin; typed native playback writes. Physical audio output not verified. |
+| CORE-03-T03 | Source candidate | Voice-first local visual gating, visible sender/receiver and terminal status; no exported telemetry. Actual camera/audio coexistence pending. |
+| CORE-03-T04 | Source checks pending CI | Synthetic regression, host DSP/JNI, Android Java SDK source check, no binary/phone verification. |
+
+[Architecture and physical proof gates](architecture/core-integration-03.md). The 2/12/15 s watchdogs and 40 ms sender age are source-level candidate limits, not physical measurements. Android PCM remains opt-in with two listener cap, iOS/online, native runner, real audio and security gates pending.
