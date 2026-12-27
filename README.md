@@ -1,2 +1,39 @@
-# tour-experience-studio
-Immersive live tour broadcasting and experience platform
+# Tour Experience Studio
+
+A mobile-first live experience platform for guided, in-person tours.
+
+## Product goals
+
+- Real-time guide narration to guests on their own phones.
+- Local-network and online session modes.
+- Location-aware audio scenes with director approval.
+- Voice-first soundtrack mixing and optional assistant camera contributions.
+- Simple guest experience, explicit permissions, and measured network capacity.
+
+This project is under development. No supported production release or capacity claim exists yet.
+
+## Development
+
+- [Engineering master plan](MASTER_PLAN.md)
+- [Agent and contribution instructions](AGENTS.md)
+- [Task status](docs/TASK_LOG.md)
+- [Domain and session contracts](docs/architecture/domain-contracts.md)
+- [Architecture decisions](docs/adr/README.md)
+- [Standalone design concept](docs/design/studio-concept.html) (download and open locally; simulated controls only)
+
+Initial source lives in `apps/mobile`. Flutter SDK is required for Dart checks. No APK/AAB/IPA packaging, signing, store publication, public preview deployment, or paid infrastructure is part of foundation work.
+
+```sh
+cd apps/mobile
+flutter pub get
+flutter analyze
+flutter test
+```
+
+The Flutter platform runner projects will be generated with the validated SDK after the foundational source and platform requirements are settled. These commands do not produce a distributable app.
+
+## Public repository policy
+
+Only public-safe implementation and engineering notes belong here. No credentials, vendor tokens, traveler data, private business strategy, or media without verified rights. No copying proprietary product assets or designs.
+
+The working project name does not imply final branding. A license and distribution decision remain to be recorded.

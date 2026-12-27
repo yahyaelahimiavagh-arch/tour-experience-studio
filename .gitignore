@@ -1,0 +1,28 @@
+# Flutter/Dart generated
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+build/
+coverage/
+*.apk
+*.aab
+*.ipa
+# IDE
+.idea/
+.vscode/
+*.iml
+# Local sensitive configuration
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
+key.properties
+local.properties
+secrets/
+private/
+*.log
+.DS_Store

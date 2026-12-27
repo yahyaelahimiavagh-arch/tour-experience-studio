@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tour Experience Studio · Concept</title>
+<style>
+:root{font-family:system-ui,sans-serif;color-scheme:dark;--bg:#101817;--surface:#192723;--line:#32433e;--muted:#a5b6ae;--accent:#7ee1b8;--alert:#f4bb7a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f2f8f4}main{max-width:520px;margin:auto;padding:24px 18px 40px}header{display:flex;justify-content:space-between;align-items:start;gap:16px}h1{font-size:25px;line-height:1.12;margin:0;letter-spacing:-.8px}p{margin:8px 0;color:var(--muted);line-height:1.4}small{color:var(--muted)}.tag{border:1px solid var(--line);border-radius:20px;padding:6px 10px;font-size:12px;color:var(--muted);white-space:nowrap}.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:4px;background:var(--surface);border-radius:12px;margin:20px 0}button{border:0;border-radius:10px;padding:12px;background:var(--surface);color:inherit;font-size:14px;font-weight:650;cursor:pointer}button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.tabs button[aria-pressed=true]{background:#32483f;color:var(--accent)}.panel{border:1px solid var(--line);border-radius:18px;padding:18px;margin:12px 0;background:var(--surface)}.row{display:flex;align-items:center;justify-content:space-between;gap:10px}.primary{background:var(--accent);color:#11261c}.danger{background:#512c2c;color:#ffcdcb}.status{color:var(--accent)}.meter{height:8px;background:#0c1411;border-radius:5px;overflow:hidden;margin:12px 0}.meter span{display:block;height:100%;background:var(--accent);transition:width .2s}.actions{display:flex;gap:8px;flex-wrap:wrap}.actions button{flex:1;background:#30433b}.actions .primary{background:var(--accent)}.video{height:155px;border:1px dashed var(--line);display:grid;place-items:center;border-radius:12px;background:#101b17;text-align:center;padding:12px}
+[hidden]{display:none!important}label{display:block;margin:14px 0 4px;color:var(--muted)}input[type=range]{width:100%;accent-color:var(--accent)}h2{font-size:18px;margin:0 0 8px}.notice{border-left:3px solid var(--alert);padding-left:10px;font-size:13px}.operational{font-size:12px;color:var(--muted);text-align:center;margin-top:20px}
+</style>
+</head>
+<body>
+<main>
+<header><div><h1>Tour Experience<br>Studio</h1><p>Local interface concept</p></div><span class="tag">Simulation</span></header>
+<nav class="tabs" aria-label="Preview roles"><button data-role="director" aria-pressed="true">Director</button><button data-role="assistant" aria-pressed="false">Assistant</button><button data-role="guest" aria-pressed="false">Guest</button></nav>
+<section id="director">
+  <article class="panel"><div class="row"><h2>Program audio</h2><small class="status">Not connected</small></div><p id="micStatus">Microphone muted</p><div class="meter"><span id="micMeter" style="width:0%"></span></div><button class="primary" id="micButton">Simulate speaking</button><label for="musicGain">Soundtrack level</label><input id="musicGain" type="range" min="0" max="100" value="70"><div class="row"><small>Simulated output level</small><strong id="musicValue">0%</strong></div><div class="meter"><span id="musicMeter" style="width:0%"></span></div><button id="silence" class="danger">Silence soundtrack</button></article>
+  <article class="panel"><div class="row"><h2>Next scene</h2><small>Demo location</small></div><p id="cueStatus">Location cue ready for approval.</p><div class="actions"><button class="primary" id="approve">Approve cue</button><button id="skip">Skip</button></div></article>
+  <article class="panel"><h2>Program video</h2><div class="video" id="directorVideo">No selected feed</div><div class="actions" style="margin-top:10px"><button id="selectVideo" disabled>Select Assistant</button><button id="stopVideo">Stop video</button></div></article>
+</section>
+<section id="assistant" hidden><article class="panel"><h2>Camera contribution</h2><div class="video" id="assistantVideo">Camera off</div><p>No camera permission is requested in this concept.</p><div class="actions"><button class="primary" id="requestCamera">Simulate preview ready</button><button id="revokeCamera">Stop preview</button></div></article></section>
+<section id="guest" hidden><article class="panel"><div class="row"><h2>Listening room</h2><small>Offline concept</small></div><p>Live playback is not implemented.</p><button class="primary" id="listen">Simulate listen</button><p id="guestAudio">Audio stopped</p><div class="video" id="guestVideo">Waiting for director-selected video</div><button id="guestToggle" style="margin-top:10px">Hide video</button></article><article class="panel"><h2>Current scene</h2><p id="guestScene">No active scene.</p></article></section>
+<p class="notice">Prototype only. No sound, camera, GPS, network, or real session is accessed.</p><p class="operational">A voice-first, director-controlled tour.</p>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+const state={speaking:false,music:70,cue:false,preview:false,onAir:false,listening:false,hideVideo:false};
+function render(){
+  el('micStatus').textContent=state.speaking?'Simulated guide speaking':'Microphone muted';
+  el('micMeter').style.width=state.speaking?'76%':'0%';
+  el('micButton').textContent=state.speaking?'Stop speaking':'Simulate speaking';
+  const gain=state.cue?Math.round(state.music*(state.speaking?.24:1)):0;
+  el('musicValue').textContent=gain+'%';el('musicMeter').style.width=gain+'%';
+  el('selectVideo').disabled=!state.preview;
+  el('assistantVideo').textContent=state.preview?(state.onAir?'Simulated on air':'Preview ready'):'Camera off';
+  el('directorVideo').textContent=state.onAir?'Simulated assistant close-up':'No selected feed';
+  el('guestVideo').textContent=state.onAir?'Simulated assistant close-up':'Waiting for director-selected video';
+  el('guestVideo').hidden=state.hideVideo;el('guestToggle').textContent=state.hideVideo?'Show video':'Hide video';
+  el('guestAudio').textContent=state.listening?'Simulated listening':'Audio stopped';el('listen').textContent=state.listening?'Stop listening':'Simulate listen';
+  el('guestScene').textContent=state.cue?'Demo location · soundtrack cue active':'No active scene.';
+}
+document.querySelectorAll('[data-role]').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('[data-role]').forEach(x=>{x.setAttribute('aria-pressed',x===b?'true':'false');el(x.dataset.role).hidden=x!==b;});
+}));
+el('micButton').onclick=()=>{state.speaking=!state.speaking;render()};
+el('musicGain').oninput=e=>{state.music=Number(e.target.value);render()};
+el('silence').onclick=()=>{state.music=0;el('musicGain').value=0;render()};
+el('approve').onclick=()=>{state.cue=true;el('cueStatus').textContent='Cue active (simulated).';render()};
+el('skip').onclick=()=>{state.cue=false;el('cueStatus').textContent='Cue skipped.';render()};
+el('requestCamera').onclick=()=>{state.preview=true;render()};
+el('revokeCamera').onclick=()=>{state.preview=false;state.onAir=false;render()};
+el('selectVideo').onclick=()=>{if(state.preview){state.onAir=true;render()}};
+el('stopVideo').onclick=()=>{state.onAir=false;render()};
+el('listen').onclick=()=>{state.listening=!state.listening;render()};
+el('guestToggle').onclick=()=>{state.hideVideo=!state.hideVideo;render()};
+render();
+</script>
+</body>
+</html>

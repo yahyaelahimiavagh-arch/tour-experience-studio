@@ -1,0 +1,66 @@
+import 'package:flutter/material.dart';
+import 'domain.dart';
+
+void main() => runApp(const TourExperienceStudio());
+
+class TourExperienceStudio extends StatelessWidget {
+  const TourExperienceStudio({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Tour Experience Studio',
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF146A62),
+          brightness: Brightness.light,
+        ),
+        useMaterial3: true,
+      ),
+      home: const FoundationScreen(),
+    );
+  }
+}
+
+class FoundationScreen extends StatelessWidget {
+  const FoundationScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Tour Experience Studio')),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            Text('Choose your role',
+                style: Theme.of(context).textTheme.headlineMedium),
+            const SizedBox(height: 8),
+            const Text('Foundation preview — live sessions are not connected.'),
+            const SizedBox(height: 24),
+            for (final role in SessionRole.values)
+              Card(
+                child: ListTile(
+                  leading: Icon(_roleIcon(role)),
+                  title: Text(roleLabel(role)),
+                  subtitle: Text(_roleDescription(role)),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  IconData _roleIcon(SessionRole role) => switch (role) {
+    SessionRole.director => Icons.mic_none_outlined,
+    SessionRole.contributor => Icons.videocam_outlined,
+    SessionRole.guest => Icons.headphones_outlined,
+  };
+
+  String _roleDescription(SessionRole role) => switch (role) {
+    SessionRole.director => 'Direct narration, scenes and program sources.',
+    SessionRole.contributor => 'Request permission to contribute a camera.',
+    SessionRole.guest => 'Listen or watch approved tour content.',
+  };
+}
