@@ -144,9 +144,11 @@ PR #10 merged at `8db58a9c9603ff9b11fa13b5b12829be280e7de7`. CI run 52135118421 
 
 | Task | Status | Evidence / remaining verification |
 |---|---|---|
-| P09-T01 | Source implementation; CI pending | Explicit pilot workspace and controlled device preflight; physical devices and authorized runner pending. |
-| P09-T02 | Source implementation; CI pending | Opt-in bounded numeric receiver telemetry and manual evidence; actual mouth-to-ear delay, visual lag, resource and capacity measurements unmeasured. |
-| P09-T03 | Source implementation; field pending | Controlled sequence, separate development screens and observation sheet. Integrated route-to-live-mix and actual field trial blocked. |
-| P09-T04 | Source implementation; CI pending | Local receive authorization and lifecycle gate, invalidation of late starts, independent source cleanup, regression tests for mixed unknown/degraded voice policy. Physical verification pending. |
+| P09-T01 | Source checks passed; device pending | Explicit pilot workspace and controlled device preflight; physical devices and authorized runner pending. |
+| P09-T02 | Source checks passed; measurement pending | Opt-in bounded numeric receiver telemetry and manual evidence; actual mouth-to-ear delay, visual lag, resource and capacity measurements unmeasured. |
+| P09-T03 | Source checks passed; field pending | Controlled sequence, separate development screens and observation sheet. Integrated route-to-live-mix and actual field trial blocked. |
+| P09-T04 | Source checks passed; device pending | Local receive authorization and lifecycle gate, invalidation of late starts, independent source cleanup, regression tests for mixed unknown/degraded voice policy. Physical verification pending. |
 
 Native C++ mixer unit checks passed locally. Flutter and resolved plugin source checks require the CI environment; no physical tests performed. No APK/AAB/IPA or paid service. P01/P03 native actual soundtrack injection, integrated runtime, P07 app-wide localization and all device-dependent gates remain open.
+
+PR #11 merged at `18955428437e41e4a0129aeb24cf2686b7140db2`. CI run 52139996903 passed: Flutter analyzer no issues, 89 Dart tests passed (11 new numeric statistics, sampling generation, receive authorization, start cancellation, alternating unsafe voice priority, evidence and pilot entry widget tests); Android read-only capture host test and C++ mixer tests passed. Physical testing, integrated runtime and actual outbound soundtrack remain unverified. No APK/AAB/IPA. Next P10 source readiness with unresolved native/field gates carried forward.
