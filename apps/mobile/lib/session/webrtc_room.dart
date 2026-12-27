@@ -111,9 +111,9 @@ class WebRtcRoomHostMedia implements RoomHostMedia {
       if (_closed || _peers[memberId] != current) throw StateError('Invitation revoked');
       return offer;
     } on Object {
-      final registered = _peers.remove(memberId);
-      if (registered != null) {
-        await _disposePeer(registered);
+      final ownedPeer = _peers.remove(memberId);
+      if (ownedPeer != null) {
+        await _disposePeer(ownedPeer);
       } else if (connection != null && !registered) {
         // Creation finished after a concurrent revoke or close.
         await _disposePeer(connection);
