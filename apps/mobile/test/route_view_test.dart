@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tour_experience_studio/dev/scene_route_screen.dart';
+import 'package:tour_experience_studio/location/location_port.dart';
 import 'package:tour_experience_studio/scenes/route_view.dart';
 import 'package:tour_experience_studio/scenes/scene_engine.dart';
 
@@ -10,6 +11,24 @@ RouteStop stop(String name, double lat, double lon) => RouteStop(title: name,
     enterRadiusMeters: 30, exitRadiusMeters: 60));
 RouteView route(List<RouteStop> stops) =>
     RouteView(id: 'test', version: 2, title: 'Test route', stops: stops);
+
+class NoLocationPort implements ForegroundLocationPort {
+  int calls = 0;
+  @override
+  Future<bool> serviceEnabled() async { calls++; return false; }
+  @override
+  Future<ForegroundPermission> checkPermission() async {
+    calls++; return ForegroundPermission.denied;
+  }
+  @override
+  Future<ForegroundPermission> requestPermission() async {
+    calls++; return ForegroundPermission.denied;
+  }
+  @override
+  Stream<LocationReading> readings() { calls++; return const Stream<LocationReading>.empty(); }
+  @override
+  Stream<bool> serviceChanges() { calls++; return const Stream<bool>.empty(); }
+}
 
 void main() {
   test('local projection is north-up and handles dateline; outside fix omitted', () {
@@ -32,8 +51,9 @@ void main() {
   });
 
   testWidgets('route preview selects and approves manually without starting GPS', (tester) async {
+    final port = NoLocationPort();
     await tester.pumpWidget(MaterialApp(home: SceneRouteScreen(
-      route: route([stop('One', 0, 0), stop('Two', .001, 0)]))));
+      port: port, route: route([stop('One', 0, 0), stop('Two', .001, 0)]))));
     expect(find.text('Location off'), findsOneWidget);
     expect(find.text('Offline route diagram · Straight lines, not walking directions.'), findsOneWidget);
     final pin = find.byKey(const ValueKey('route-pin-One'));
@@ -49,7 +69,7 @@ void main() {
     await tester.tap(approve);
     await tester.pumpAndSettle();
     expect(find.text('Cue approved · playback unavailable.'), findsOneWidget);
-    expect(find.text('Location off'), findsOneWidget);
+    expect(port.calls, 0);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
