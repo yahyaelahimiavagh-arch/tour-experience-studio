@@ -27,6 +27,8 @@ class TourProgramSession final {
   // Exact 480 signed PCM16 samples; false means stale, full or closed.
   // A full queue requires producer backpressure, not dropping source samples.
   bool push(std::uint64_t generation, const int16_t* samples) noexcept;
+  // Producer backpressure; -1 means the generation was retired.
+  int free_blocks(std::uint64_t generation) const noexcept;
   bool commit(std::uint64_t generation, const tes_studio_controls& controls,
               unsigned duration_ms) noexcept;
   // Silence soundtrack and invalidate old prepared/playing generations.

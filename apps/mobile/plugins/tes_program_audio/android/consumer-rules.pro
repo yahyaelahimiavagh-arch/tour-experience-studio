@@ -1,0 +1,1 @@
+-keep class org.tourexperience.studio.program.NativeProgram { *; }

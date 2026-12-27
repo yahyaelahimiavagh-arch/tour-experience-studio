@@ -9,6 +9,9 @@ import '../studio/audio_assets.dart';
 import '../tour/live_route.dart';
 import '../tour/live_tour_controller.dart';
 import '../tour/tour_program_port.dart';
+import '../program/pcm_wire.dart';
+import '../program/program_platform.dart';
+import '../program/room_program_media.dart';
 import '../pilot/listener_gate.dart';
 import '../pilot/audio_diagnostics.dart';
 import '../pilot/webrtc_diagnostics.dart';
@@ -29,7 +32,7 @@ import 'sdp_policy.dart';
 
 /// One explicitly captured microphone, a separate outbound peer for each
 /// guest. No music is injected and no guest publishes a microphone/camera.
-class WebRtcRoomHostMedia implements RoomHostMedia {
+class WebRtcRoomHostMedia implements TourRoomMedia {
   WebRtcRoomHostMedia._(this._microphone, this._peerFactory);
   final Future<RTCPeerConnection> Function() _peerFactory;
   final MediaStream _microphone;
@@ -52,6 +55,10 @@ class WebRtcRoomHostMedia implements RoomHostMedia {
     return WebRtcRoomHostMedia._(stream, peerFactory ?? createLocalPeer);
   }
 
+  @override
+  TourProgramPort get program => const UnboundTourProgramPort();
+
+  @override
   Future<VoiceHealth> voiceHealth(String memberId) async {
     final peer = _peers[memberId];
     if (_closed || peer == null) return VoiceHealth.unknown;
@@ -63,6 +70,7 @@ class WebRtcRoomHostMedia implements RoomHostMedia {
     } catch (_) { return VoiceHealth.unknown; }
   }
 
+  @override
   void mute(bool muted) {
     if (_closed) return;
     for (final track in _microphone.getAudioTracks()) { track.enabled = !muted; }
@@ -170,7 +178,8 @@ class LanRoomHost {
     } finally { _monitoring = false; }
   }
   final LanRoomServer server;
-  final WebRtcRoomHostMedia media;
+  final TourRoomMedia media;
+  RoomAudioMode get audioMode => server.audioMode;
   final WebRtcVisualHostMedia? visualMedia;
   final LiveTourController? tour;
   VisualRoom? get visual => server.visual;
@@ -181,6 +190,7 @@ class LanRoomHost {
     InternetAddress address, {
     required void Function() onChange,
     int capacity = 5,
+    RoomAudioMode audioMode = RoomAudioMode.rtcAudio,
     bool enableVisual = false,
     bool enableCoordination = false,
     RouteManifest? route,
@@ -191,25 +201,30 @@ class LanRoomHost {
     if (stillAllowed?.call() == false) throw StateError('Start cancelled');
     if ((route == null) != (routeAudio == null)) throw ArgumentError('Route and audio library must be paired');
     final publisher = route == null ? null : LiveRoutePublisher(route);
-    final authority = RoomAuthority(capacity: capacity);
-    final media = await WebRtcRoomHostMedia.capture();
+    final authority = RoomAuthority(capacity: audioMode == RoomAudioMode.pcmProgram && capacity > 2 ? 2 : capacity);
+    final TourRoomMedia media = audioMode == RoomAudioMode.pcmProgram
+        ? await PcmRoomHostMedia.capture(canSend: authority.canStream, onFailure: () {
+            if (authority.status == SessionStatus.active) authority.setMuted(true);
+            onChange();
+          })
+        : await WebRtcRoomHostMedia.capture();
     final visualMedia = enableVisual ? WebRtcVisualHostMedia() : null;
     try {
       if (stillAllowed?.call() == false) throw StateError('Start cancelled');
       final server = await LanRoomServer.start(
         address: address, authority: authority, media: media, onChange: onChange,
-        visualMedia: visualMedia, enableCoordination: enableCoordination, liveRoute: publisher,
+        visualMedia: visualMedia, enableCoordination: enableCoordination, liveRoute: publisher, audioMode: audioMode,
       );
       if (stillAllowed?.call() == false) {
         media.mute(true);
         await server.close();
         throw StateError('Start cancelled');
       }
-      // This actual WebRTC host remains mic-only until a verified native
-      // outgoing program source is bound to its room. No fake ready port.
+      // The default RTP path remains mic-only. Explicit PCM candidate binds
+      // only after the native source has provided typed frame evidence.
       final tour = publisher == null ? null : LiveTourController(publisher: publisher,
         audio: routeAudio!, locationPort: const GeolocatorPort(), clock: MonotonicSessionClock(),
-        program: const UnboundTourProgramPort(), onChange: onChange, failClosed: () {
+        program: media.program, onChange: onChange, failClosed: () {
           media.mute(true);
           if (authority.status == SessionStatus.active) authority.setMuted(true);
         });
@@ -241,11 +256,15 @@ class LanRoomHost {
 }
 
 class LanRoomGuest {
-  LanRoomGuest._(this._client, this.credentials, this._peer, this._onChange);
+  LanRoomGuest._(this._client, this.credentials, this._peer, this._onChange, this.audioMode);
 
   final LanRoomClient _client;
   final GuestCredentials credentials;
   final RTCPeerConnection _peer;
+  final RoomAudioMode audioMode;
+  NativePcmListener? _pcm;
+  RTCDataChannel? _pcmChannel;
+  ConnectionStatus _rtcConnection = ConnectionStatus.connecting;
   final void Function() _onChange;
   final List<MediaStreamTrack> _remoteTracks = [];
   Timer? _heartbeat;
@@ -255,9 +274,32 @@ class LanRoomGuest {
   int _authorityEpoch = 0;
   bool get closed => _closed;
   bool get listening => _listener.listening;
-  Future<AudioRtpSnapshot?> readAudioStats() => _closed ? Future<AudioRtpSnapshot?>.value(null) : readInboundAudioStats(_peer);
+  Future<AudioRtpSnapshot?> readAudioStats() => _closed || audioMode == RoomAudioMode.pcmProgram ? Future<AudioRtpSnapshot?>.value(null) : readInboundAudioStats(_peer);
   void _syncListening() {
     for (final track in _remoteTracks) { track.enabled = _listener.listening; }
+    _pcm?.setAllowed(_listener.listening);
+  }
+
+  void _updateConnection() {
+    if (_closed) return;
+    final state = audioMode == RoomAudioMode.pcmProgram &&
+      _rtcConnection == ConnectionStatus.connected &&
+      _pcmChannel?.state != RTCDataChannelState.RTCDataChannelOpen
+      ? ConnectionStatus.connecting : _rtcConnection;
+    if (_connection != state) {
+      _authorityEpoch++;
+      _liveRoute = null;
+      _listener.connection(state);
+    }
+    _connection = state;
+    _syncListening();
+    if (state != ConnectionStatus.connected) {
+      clearStill();
+      final share = _locationShare;
+      if (share != null && share.active) unawaited(share.stop(unavailable: true));
+      unawaited(stopVideo());
+    } else { unawaited(refresh()); }
+    _onChange();
   }
   bool _statusUnavailable = false;
   ConnectionStatus _connection = ConnectionStatus.connecting;
@@ -349,9 +391,11 @@ class LanRoomGuest {
   RoomRemoteStatus? get remote => _remote;
   bool get statusUnavailable => _statusUnavailable;
   bool get muted => _listener.locallyMuted;
-  bool get receivedTrack => _remoteTracks.isNotEmpty;
+  bool get receivedTrack => audioMode == RoomAudioMode.pcmProgram
+      ? _pcmChannel?.state == RTCDataChannelState.RTCDataChannelOpen : _remoteTracks.isNotEmpty;
 
-  static Future<LanRoomGuest> join(String rawInvitation, {required void Function() onChange, bool Function()? stillAllowed}) async {
+  static Future<LanRoomGuest> join(String rawInvitation, {required void Function() onChange,
+      RoomAudioMode audioMode = RoomAudioMode.rtcAudio, bool Function()? stillAllowed}) async {
     final invite = RoomInvite.parse(rawInvitation);
     final client = LanRoomClient(invite);
     GuestCredentials? credentials;
@@ -359,35 +403,55 @@ class LanRoomGuest {
     LanRoomGuest? created;
     try {
       if (stillAllowed?.call() == false) throw StateError('Join cancelled');
-      final result = await client.join();
+      final result = await client.join(audioMode: audioMode);
       credentials = result.credentials;
       if (stillAllowed?.call() == false) throw StateError('Join cancelled');
       peer = await createLocalPeer();
-      final guest = created = LanRoomGuest._(client, credentials, peer, onChange);
+      final guest = created = LanRoomGuest._(client, credentials, peer, onChange, audioMode);
       if (stillAllowed?.call() == false) throw StateError('Join cancelled');
+      if (audioMode == RoomAudioMode.pcmProgram) {
+        requirePcmDataSdp(result.offer);
+        final listener = guest._pcm = NativePcmListener(const ProgramPlatform(),
+          onFailure: () => unawaited(guest.close()));
+        await listener.start();
+        if (guest._closed || stillAllowed?.call() == false) throw StateError('Join cancelled');
+        peer.onDataChannel = (channel) {
+          if (guest._closed || guest._pcmChannel != null || channel.label != pcmChannelLabel) {
+            unawaited(channel.close());
+            unawaited(guest.close());
+            return;
+          }
+          guest._pcmChannel = channel;
+          channel.onDataChannelState = (state) {
+            if (state == RTCDataChannelState.RTCDataChannelClosed ||
+                state == RTCDataChannelState.RTCDataChannelClosing) {
+              unawaited(guest.close());
+            } else { guest._updateConnection(); }
+          };
+          channel.onMessage = (message) {
+            if (guest._closed) return;
+            try {
+              if (!message.isBinary) throw const FormatException('Unexpected PCM media');
+              listener.receive(PcmPacket.decode(message.binary));
+            } on FormatException { unawaited(guest.close()); }
+          };
+          guest._updateConnection();
+        };
+      } else {
+        peer.onDataChannel = (channel) {
+          unawaited(channel.close());
+          unawaited(guest.close());
+        };
+      }
       peer.onConnectionState = (state) {
         if (guest._closed) return;
-        final connection = rtcStatus(state);
-        if (guest._connection != connection) {
-          guest._authorityEpoch++;
-          guest._liveRoute = null;
-          guest._listener.connection(connection);
-        }
-        guest._connection = connection;
-        guest._syncListening();
-        if (guest._connection != ConnectionStatus.connected) {
-          guest.clearStill();
-          final share = guest._locationShare;
-          if (share != null && share.active) unawaited(share.stop(unavailable: true));
-          unawaited(guest.stopVideo());
-        }
-        if (guest._connection == ConnectionStatus.connected) unawaited(guest.refresh());
-        onChange();
+        guest._rtcConnection = rtcStatus(state);
+        guest._updateConnection();
       };
       peer.onTrack = (event) {
         event.track.enabled = false;
         if (guest._closed) return;
-        if (event.track.kind != 'audio' || (guest._remoteTracks.isNotEmpty &&
+        if (audioMode != RoomAudioMode.rtcAudio || event.track.kind != 'audio' || (guest._remoteTracks.isNotEmpty &&
             !guest._remoteTracks.contains(event.track))) {
           unawaited(guest.close());
           return;
@@ -398,6 +462,7 @@ class LanRoomGuest {
       };
       await peer.setRemoteDescription(RTCSessionDescription(result.offer, 'offer'));
       final answer = await localSdp(peer, await peer.createAnswer(<String, dynamic>{}));
+      if (audioMode == RoomAudioMode.pcmProgram) requirePcmDataSdp(answer);
       if (guest._closed || stillAllowed?.call() == false) throw StateError('Join cancelled');
       await client.answer(credentials, answer);
       if (guest._closed || stillAllowed?.call() == false) throw StateError('Join cancelled');
@@ -513,9 +578,18 @@ class LanRoomGuest {
     final videoClose = stopVideo();
     final locationClose = _locationShare?.close();
     for (final track in _remoteTracks) { track.enabled = false; }
+    final pcmClose = _pcm?.close();
+    final pcmChannel = _pcmChannel;
+    _pcmChannel = null;
+    _peer.onDataChannel = null;
     try {
+      if (pcmChannel != null) {
+        pcmChannel.onMessage = null; pcmChannel.onDataChannelState = null;
+        try { await pcmChannel.close(); } catch (_) {}
+      }
       await disposePeer(_peer);
     } finally {
+      await pcmClose;
       try {
         await _client.leave(credentials).timeout(const Duration(seconds: 3));
       } on Object { /* The short membership lease is the fallback. */ }

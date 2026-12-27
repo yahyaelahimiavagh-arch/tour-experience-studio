@@ -39,6 +39,14 @@ bool TourProgramSession::push(std::uint64_t generation, const int16_t* samples) 
   return false;
 }
 
+int TourProgramSession::free_blocks(std::uint64_t generation) const noexcept {
+  if (!valid() || generation == 0) return -1;
+  for (const auto& deck : decks_) {
+    if (deck.generation == generation) return static_cast<int>(kQueueBlocks - deck.count);
+  }
+  return -1;
+}
+
 bool TourProgramSession::commit(std::uint64_t generation, const tes_studio_controls& controls,
                                 unsigned duration_ms) noexcept {
   if (!valid() || generation != epoch_ || staged_ < 0 || fade_blocks_ != 0 ||

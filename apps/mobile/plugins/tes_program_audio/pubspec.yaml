@@ -1,0 +1,15 @@
+name: tes_program_audio
+description: Experimental typed Android PCM audio bridge for Tour Experience Studio.
+version: 0.0.1
+publish_to: none
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: org.tourexperience.studio.program
+        pluginClass: TesProgramAudioPlugin

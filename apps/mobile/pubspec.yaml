@@ -11,6 +11,9 @@ dependencies:
     sdk: flutter
   # Resolved and source-checked with Flutter 3.50.4 in P01.
   flutter_webrtc: 1.8.0
+  # Local source-only experimental Android typed PCM bridge; no external service.
+  tes_program_audio:
+    path: plugins/tes_program_audio
   qr_flutter: 4.1.0
   crypto: ^3.0.6
   # Foreground location candidate; source checks, no native runner yet.

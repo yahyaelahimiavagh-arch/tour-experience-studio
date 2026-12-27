@@ -178,3 +178,15 @@ PR #12 merged at `f899cf28f9caec7bada368d61852f9c465f6b727`. CI run 52141315069 
 Source-only filename guard and native mixer/program tests passed locally. No APK/AAB/IPA, paid service, protected media or actual field trial.
 
 PR #13 merged at `2799b2607f52bbc425ccdf73a2c92ceb4bdcd876`. CI run 52143021038 passed: Flutter analyzer no issues, 111 Dart tests passed (10 new strict static route wire, real loopback membership/route scope, unbound source, exact prepared cue, asset withdrawal, stale suggestion, close race, fail-closed cancellation and read-only guest map tests); Android read-only capture host check, C++ DSP/typed program tests and source-only filename guard passed. No verified native outbound injection: WebRTC remains mic-only, no installable binary, actual handset or WAN media evidence. CORE-01-T04 remains blocked; exact pinned SDK contract or an explicitly reviewed typed capture/transport adapter is needed before native program integration.
+
+
+## CORE-02 — typed Android PCM program lane
+
+| Task | Status | Evidence / remaining verification |
+|---|---|---|
+| CORE-02-T01 | Source candidate | Explicit Android-only mode, room negotiation, fixed bounded data-only DTLS/SCTP program packets; ordinary WebRTC mic-only mode stays default. Native network proof pending. |
+| CORE-02-T02 | Source candidate | Actual typed AudioRecord → JNI program DSP → ephemeral mixed PCM sender; verified WAV prefill/generation controls; AudioTrack receiver with consent/lifecycle gates. Native runner, registration and real routing pending. |
+| CORE-02-T03 | Source checks pending CI | Host DSP/JNI, packet and SDP, mode/member authorization, staged cue and receiver gates. No package or device. |
+| CORE-02-T04 | Awaiting device verification | Real mic + authorized cue, duck/crossfade, mute/leave/interruption, no-WAN delivery and measured two-member resource/audio evidence required. iOS/online and production security/capacity remain open. |
+
+See [CORE-02 architecture](architecture/core-integration-02.md). This separately selected raw PCM lane does not inject into the WebRTC RTP audio track. No release, external music, paid service or physical proof.

@@ -149,6 +149,11 @@ class RoomAuthority {
   }
 
   bool contains(String id) => _status == SessionStatus.active && _members.containsKey(id);
+  bool canStream(String id) {
+    final member = _members[id];
+    return _status == SessionStatus.active && !_muted && member != null &&
+        member.answered && member.connection == ConnectionStatus.connected;
+  }
 
   void setConnection(String id, ConnectionStatus status) {
     if (_status == SessionStatus.active) _members[id]?.connection = status;
