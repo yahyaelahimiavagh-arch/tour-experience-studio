@@ -197,9 +197,11 @@ PR #14 merged at `72801caa9a3141cb24caf3c9e2c002c8cd354619`. CI run 52145417573 
 
 | Task | Status | Evidence / remaining verification |
 |---|---|---|
-| CORE-03-T01 | Source candidate | Local sender pressure buckets and stale/backlog rejection; mute/connect generation gate, exact peer retirement. Missing device measurements; good local counters remain unknown delivery. |
-| CORE-03-T02 | Source candidate | Receiver per-authorization bounded counts, queue-admission watchdog and fresh-state refresh; terminal close and shared cleanup with explicit rejoin; typed native playback writes. Physical audio output not verified. |
-| CORE-03-T03 | Source candidate | Voice-first local visual gating, visible sender/receiver and terminal status; no exported telemetry. Actual camera/audio coexistence pending. |
-| CORE-03-T04 | Source checks pending CI | Synthetic regression, host DSP/JNI, Android Java SDK source check, no binary/phone verification. |
+| CORE-03-T01 | Source checks passed; device pending | Local sender pressure buckets and stale/backlog rejection; mute/connect generation gate, exact peer retirement. Missing device measurements; good local counters remain unknown delivery. |
+| CORE-03-T02 | Source checks passed; device pending | Receiver per-authorization bounded counts, queue-admission watchdog and fresh-state refresh; terminal close and shared cleanup with explicit rejoin; typed native playback writes. Physical audio output not verified. |
+| CORE-03-T03 | Source checks passed; device pending | Voice-first local visual gating, visible sender/receiver and terminal status; no exported telemetry. Actual camera/audio coexistence pending. |
+| CORE-03-T04 | Source checks passed; device pending | Synthetic regression, host DSP/JNI, Android Java SDK source check, no binary/phone verification. |
 
 [Architecture and physical proof gates](architecture/core-integration-03.md). The 2/12/15 s watchdogs and 40 ms sender age are source-level candidate limits, not physical measurements. Android PCM remains opt-in with two listener cap, iOS/online, native runner, real audio and security gates pending.
+
+PR #15 merged at `ec5eb97c16d05fcc46ee0be98d7f3e0abe00dbc7`. CI run 52148149660 passed both jobs: Flutter analyzer no issues (corrected project-consistent Material deprecation annotation on new widget test), 126 Dart tests passed (9 new bounded flow/sequence/local pressure/deadline/watchdog/mute generation/native queue refusal/concurrent close/widget tests), read-only capture host check, host synthetic JNI bridge, Android Java source against API 36 and Flutter embedding, actual native DSP tests and source filename guard. No APK/AAB/IPA, Android Gradle/NDK or installed runner, actual hardware/audio, receiver-to-host feedback, real latency, camera coexistence, iOS or WAN program proof. Next: consolidate source readiness and runner/field validation gate; no package until owner authorizes. No supported capacity or production-security claim.
