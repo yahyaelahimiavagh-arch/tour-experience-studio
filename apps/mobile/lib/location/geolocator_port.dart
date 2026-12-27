@@ -1,7 +1,7 @@
 import 'package:geolocator/geolocator.dart';
 import 'location_port.dart';
 
-/// Only called after the director opts in. No service credentials or upload.
+/// Only called after explicit foreground opt-in. No service credentials; the port itself never uploads.
 /// Native manifest/Info.plist permissions are deferred to final runners.
 class GeolocatorPort implements ForegroundLocationPort {
   const GeolocatorPort();

@@ -24,7 +24,9 @@ class TourExperienceStudio extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: const bool.fromEnvironment('TES_ENABLE_VISUAL_STUDIO')
+      home: const bool.fromEnvironment('TES_ENABLE_COORDINATION')
+          ? const RoomSessionScreen(enableVisual: true, enableCoordination: true)
+          : const bool.fromEnvironment('TES_ENABLE_VISUAL_STUDIO')
           ? const RoomSessionScreen(enableVisual: true)
           : const bool.fromEnvironment('TES_ENABLE_ROUTE_PREPARATION')
           ? const RoutePreparationScreen()

@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../domain.dart';
+import '../coordination/coordination_room.dart';
+import '../coordination/coordination_models.dart';
 import '../media/lan_signaling.dart';
 import 'room_authority.dart';
 import '../visual/visual_room.dart';
@@ -100,12 +102,13 @@ abstract interface class RoomHostMedia {
 /// Guest audio protocol remains receive-only. Optional separately authorized
 /// video extension has no remote director/admin endpoint.
 class LanRoomServer {
-  LanRoomServer._(this._http, this.authority, this.media, this.invite, this._onChange, this.visual);
+  LanRoomServer._(this._http, this.authority, this.media, this.invite, this._onChange, this.visual, this.coordination);
   final HttpServer _http;
   final RoomAuthority authority;
   final RoomHostMedia media;
   final RoomInvite invite;
   final VisualRoom? visual;
+  final CoordinationRoom? coordination;
   final void Function() _onChange;
   Timer? _sweep;
   bool _closed = false;
@@ -117,6 +120,7 @@ class LanRoomServer {
     required void Function() onChange,
     bool allowLoopback = false,
     VisualHostMedia? visualMedia,
+    bool enableCoordination = false,
   }) async {
     if (!isLanIpv4(address, allowLoopback: allowLoopback)) {
       throw const FormatException('Private IPv4 required');
@@ -127,7 +131,8 @@ class LanRoomServer {
       authority.invitation,
     );
     final visual = visualMedia == null ? null : VisualRoom(room: authority, media: visualMedia, onChange: onChange);
-    final server = LanRoomServer._(http, authority, media, invite, onChange, visual);
+    final coordination = enableCoordination ? CoordinationRoom(authority, onChange: onChange) : null;
+    final server = LanRoomServer._(http, authority, media, invite, onChange, visual, coordination);
     http.listen((request) => unawaited(server._handle(request)));
     server._sweep = Timer.periodic(const Duration(seconds: 5), (_) {
       unawaited(server._expire());
@@ -143,6 +148,7 @@ class LanRoomServer {
 
   Future<void> _remove(String id) async {
     authority.remove(id);
+    coordination?.removeGuest(id);
     // Invalidate optional video without delaying audio peer removal.
     final removeVideo = visual?.removeGuest(id);
     try { await media.remove(id); } on Object { /* Best-effort peer disposal. */ }
@@ -155,6 +161,7 @@ class LanRoomServer {
     for (final id in authority.expire()) {
       await _remove(id);
     }
+    coordination?.expire();
     await visual?.expire();
   }
 
@@ -169,6 +176,7 @@ class LanRoomServer {
       final offer = await media.offer(credentials.memberId, (state) {
         authority.setConnection(credentials.memberId, state);
         if (state != ConnectionStatus.connected) {
+          coordination?.disconnect(credentials.memberId);
           final extension = visual;
           if (extension != null) unawaited(extension.removeGuest(credentials.memberId));
         }
@@ -203,6 +211,7 @@ class LanRoomServer {
         'videoSelected': visual?.selected ?? false,
         'videoEpoch': visual?.epoch ?? 0,
         'stillSelected': visual?.still != null,
+        'coordination': view.answered ? coordination?.snapshot(id, token).toJson() : null,
       };
     }
     if (action == 'leave' && request.method == 'POST') {
@@ -299,6 +308,38 @@ class LanRoomServer {
     throw const RoomFault(404, 'unknown_visual_endpoint');
   }
 
+  Future<Map<String, dynamic>> _coordinationRequest(HttpRequest request, String member, String action) async {
+    final extension = coordination;
+    if (extension == null || request.method != 'POST') throw const RoomFault(404, 'coordination_disabled');
+    final token = _bearer(request);
+    final guest = authority.heartbeat(member, token);
+    if (!guest.answered) throw const RoomFault(409, 'guest_not_ready');
+    final body = await _jsonBody(request);
+    switch (action) {
+      case 'ack':
+        extension.acknowledge(member, token, positiveId(body['id']));
+        break;
+      case 'ask':
+        extension.ask(member, token, boundedText(body['text'], 240));
+        break;
+      case 'withdraw':
+        extension.withdraw(member, token, positiveId(body['id']));
+        break;
+      case 'consent':
+        extension.setConsent(member, token, positiveId(body['sequence']), requiredBool(body['enabled']),
+          policyEpoch: body['policyEpoch'] == null ? null : positiveId(body['policyEpoch']));
+        break;
+      case 'position':
+        extension.updatePosition(member, token, positiveId(body['sequence']),
+          coordinate(body['latitude'], 90), coordinate(body['longitude'], 180),
+          coordinate(body['accuracy'], 100));
+        break;
+      default:
+        throw const RoomFault(404, 'unknown_coordination_action');
+    }
+    return {'accepted': true};
+  }
+
   Future<void> _handle(HttpRequest request) async {
     final response = request.response;
     response.headers.contentType = ContentType.json;
@@ -314,6 +355,8 @@ class LanRoomServer {
       } else if (path.length == 4 && path[0] == 'v1' && path[1] == 'members' &&
           _hexToken(path[2])) {
         result = await _member(request, path[2], path[3]);
+      } else if (path.length == 4 && path[0] == 'v1' && path[1] == 'coordination' && _hexToken(path[2])) {
+        result = await _coordinationRequest(request, path[2], path[3]);
       } else if (path.length >= 2 && path[0] == 'v1' && (path[1] == 'camera' || path[1] == 'visual')) {
         result = await _visualRequest(request, path);
       } else {
@@ -342,6 +385,7 @@ class LanRoomServer {
     _closed = true;
     _sweep?.cancel();
     final ids = authority.end();
+    coordination?.close();
     try {
       await _http.close(force: true);
     } finally {
@@ -363,7 +407,7 @@ class RoomJoinResult {
 class RoomRemoteStatus {
   const RoomRemoteStatus({
     required this.connection, required this.answered, required this.hostMuted,
-    required this.guestCount, this.videoSelected = false, this.videoEpoch = 0, this.stillSelected = false,
+    required this.guestCount, this.videoSelected = false, this.videoEpoch = 0, this.stillSelected = false, this.coordination,
   });
   final ConnectionStatus connection;
   final bool answered;
@@ -371,6 +415,7 @@ class RoomRemoteStatus {
   final int guestCount;
   final bool videoSelected, stillSelected;
   final int videoEpoch;
+  final CoordinationSnapshot? coordination;
 }
 
 class LanRoomClient {
@@ -442,12 +487,26 @@ class LanRoomClient {
       videoSelected: result['videoSelected'] as bool? ?? false,
       videoEpoch: result['videoEpoch'] as int? ?? 0,
       stillSelected: result['stillSelected'] as bool? ?? false,
+      coordination: result['coordination'] == null ? null : CoordinationSnapshot.fromJson(objectMap(result['coordination'])),
     );
   }
 
   Future<void> leave(GuestCredentials member) async {
     await _request('POST', '/v1/members/${member.memberId}/leave', member.token);
   }
+
+  Future<void> _coordinate(GuestCredentials member, String action, Map<String, dynamic> body) async {
+    final result = await _request('POST', '/v1/coordination/${member.memberId}/$action',
+      member.token, body, const Duration(seconds: 5));
+    if (result['accepted'] != true) throw const FormatException('Coordination action rejected');
+  }
+  Future<void> acknowledge(GuestCredentials member, int id) => _coordinate(member, 'ack', {'id': id});
+  Future<void> ask(GuestCredentials member, String text) => _coordinate(member, 'ask', {'text': text});
+  Future<void> withdrawQuestion(GuestCredentials member, int id) => _coordinate(member, 'withdraw', {'id': id});
+  Future<void> locationConsent(GuestCredentials member, int sequence, bool enabled, {int? policyEpoch}) =>
+    _coordinate(member, 'consent', {'sequence': sequence, 'enabled': enabled, 'policyEpoch': policyEpoch});
+  Future<void> sharePosition(GuestCredentials member, int sequence, double lat, double lon, double accuracy) =>
+    _coordinate(member, 'position', {'sequence': sequence, 'latitude': lat, 'longitude': lon, 'accuracy': accuracy});
 
   Future<ApprovedStill> fetchStill(GuestCredentials member, int epoch) async {
     final result = await _request('POST', '/v1/visual/${member.memberId}/still', member.token,
