@@ -184,9 +184,11 @@ PR #13 merged at `2799b2607f52bbc425ccdf73a2c92ceb4bdcd876`. CI run 52143021038 
 
 | Task | Status | Evidence / remaining verification |
 |---|---|---|
-| CORE-02-T01 | Source candidate | Explicit Android-only mode, room negotiation, fixed bounded data-only DTLS/SCTP program packets; ordinary WebRTC mic-only mode stays default. Native network proof pending. |
-| CORE-02-T02 | Source candidate | Actual typed AudioRecord → JNI program DSP → ephemeral mixed PCM sender; verified WAV prefill/generation controls; AudioTrack receiver with consent/lifecycle gates. Native runner, registration and real routing pending. |
-| CORE-02-T03 | Source checks pending CI | Host DSP/JNI, packet and SDP, mode/member authorization, staged cue and receiver gates. No package or device. |
+| CORE-02-T01 | Source checks passed; device pending | Explicit Android-only mode, room negotiation, fixed bounded data-only DTLS/SCTP program packets; ordinary WebRTC mic-only mode stays default. Native network proof pending. |
+| CORE-02-T02 | Source checks passed; device pending | Actual typed AudioRecord → JNI program DSP → ephemeral mixed PCM sender; verified WAV prefill/generation controls; AudioTrack receiver with consent/lifecycle gates. Native runner, registration and real routing pending. |
+| CORE-02-T03 | Source checks passed; device pending | Host DSP/JNI, packet and SDP, mode/member authorization, staged cue and receiver gates. No package or device. |
 | CORE-02-T04 | Awaiting device verification | Real mic + authorized cue, duck/crossfade, mute/leave/interruption, no-WAN delivery and measured two-member resource/audio evidence required. iOS/online and production security/capacity remain open. |
 
 See [CORE-02 architecture](architecture/core-integration-02.md). This separately selected raw PCM lane does not inject into the WebRTC RTP audio track. No release, external music, paid service or physical proof.
+
+PR #14 merged at `72801caa9a3141cb24caf3c9e2c002c8cd354619`. CI run 52145417573 passed both jobs: Flutter analyzer no issues, 117 Dart tests passed (6 new packet/wrap, SDP restrictions, loopback mode/member authorization with fake media, typed source/cue controls and playback gate tests), Android read-only capture host check, actual host JNI bridge synthetic PCM test, Android plugin Java compilation against API 36 and Flutter embedding, native DSP/program tests and source-only filename guard. Java source compilation is not Gradle/NDK runner verification. No APK/AAB/IPA or device/WAN media proof. Next: complete bounded integration/validation planning, then one explicitly authorized integrated runner for field verification; do not claim product readiness or expand paid services. GitHub Actions reported Node.js 20 deprecation for checkout@v4; future maintenance item, not a test failure.
