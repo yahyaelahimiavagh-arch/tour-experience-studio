@@ -1,4 +1,4 @@
-# Tour Experience Studio — Public Engineering Master Plan v1.1
+# Tour Experience Studio — Public Engineering Master Plan v1.2
 
 Status: browser-first guest architecture approved; implementation and physical validation pending. This is the public technical roadmap; private strategy is maintained separately.
 
@@ -29,11 +29,13 @@ The director starts a room and explicitly shares its local private IP/port and a
 |---|---|
 | WEB-01 | Minimal same-origin LAN guest page using existing authorized room/WebRTC mic-only signaling, explicit user-gesture playback, mute/leave and errors. Serve embedded assets from the guide app; reject invalid invitations and non-private binding. First physical test: director Android phone and laptop Chrome on trusted Wi-Fi, then with WAN disabled. |
 | WEB-02 | QR/deep link, Android Chrome and iPhone Safari compatibility, hotspot/isolation behavior, reconnect and screen-lock limitations; measure latency and capacity. No compatibility or background guarantee until verified. |
-| WEB-03 | Voice-first mixed program support: validate browser PCM playback or a compatible media-track strategy before claiming soundtrack, ducking or cue synchronization. Add approved route itinerary, current stop and map data; offline assets must remain rights-compatible and local. |
-| WEB-04 | Approved video viewing, still images, announcements and moderated questions; test voice-priority behavior. Browser assistant publishing and guest geolocation require a trusted secure context and explicit consent. Explore a secure browser path before requiring another installation; plain private-IP HTTP cannot be assumed to permit camera or location. |
-| WEB-05 | Production security/HTTPS strategy, accessible multilingual guest UI, measured fan-out/battery and disconnect behavior, online guest mode and pilot readiness. No paid infrastructure without approval. |
+| WEB-03 | Voice-first mixed program studio: validate browser PCM playback or compatible media track, ducking, fades, limiter, controls and rights-confirmed soundtrack. |
+| WEB-04 | Smart routes: approved route itinerary/current stop, confident location cue suggestions, director approval, local map/rights-compatible offline assets and browser route context. |
+| WEB-05 | Visual studio: approved still images and live video viewing, voice priority, and assistant publishing only with trusted secure context and explicit permission (native assistant fallback if necessary). |
+| WEB-06 | Group coordination: announcements, meeting points, moderated questions, optional consent-based location (secure browser context required), role enforcement and expiry. |
+| WEB-07 | Product refinement: accessible multilingual UI, production HTTPS/security, measured capacity/battery, cross-platform and online readiness. No paid infrastructure without approval. |
 
-Local HTTP is a restricted trusted-network development mode, not a production security claim. WebRTC media encryption does not encrypt HTTP signaling; session credentials must be short-lived, scoped, excluded from logs and not sent to third parties. Avoid exposing privileged director controls or personal data to guest browsers. Preserve the native test receiver and earlier source gates; prioritize WEB-01 before further native guest UI expansion.
+Local HTTP is a restricted trusted-network development mode, not a production security claim. WebRTC media encryption does not encrypt HTTP signaling; session credentials must be short-lived, scoped, excluded from logs and not sent to third parties. Avoid exposing privileged director controls or personal data to guest browsers. Preserve the native test receiver and earlier source gates; prioritize browser guest gates before further native guest UI expansion. Owner-reported Android-to-laptop Chrome voice playback with subjectively low delay and stable app switching in the 0.1.1 pilot are initial WEB-01 field evidence, not measured latency, hotspot/WAN-free, capacity or production proof.
 
 ## Roadmap and acceptance gates
 
