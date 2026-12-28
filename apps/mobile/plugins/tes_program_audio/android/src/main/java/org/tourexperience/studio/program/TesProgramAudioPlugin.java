@@ -4,6 +4,8 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
 import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
@@ -59,6 +61,22 @@ public final class TesProgramAudioPlugin implements FlutterPlugin, ActivityAware
             });
             return;
           case "stop": GuideAudioService.stop(context, false); result.success(null); return;
+          case "share":
+            if (activity == null) throw new IllegalStateException("Visible guide required");
+            final String invitation = call.argument("invitation");
+            if (invitation == null || invitation.length() > 256) throw new IllegalArgumentException("Invalid invitation");
+            final Uri uri = Uri.parse(invitation);
+            if (!"http".equals(uri.getScheme()) || uri.getHost() == null ||
+                !"/room".equals(uri.getPath()) || uri.getPort() < 1 || uri.getPort() > 65535 ||
+                uri.getQuery() != null || uri.getUserInfo() != null || uri.getFragment() == null ||
+                !uri.getFragment().matches("[a-f0-9]{32}")) {
+              throw new IllegalArgumentException("Invalid invitation");
+            }
+            // Explicit user action; the OS chooser decides the destination.
+            Intent share = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, invitation);
+            activity.startActivity(Intent.createChooser(share, "Share tour invitation"));
+            result.success(null); return;
           default: result.notImplemented();
         }
       } catch (RuntimeException failure) {

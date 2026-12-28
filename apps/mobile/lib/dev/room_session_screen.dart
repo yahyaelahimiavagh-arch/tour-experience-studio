@@ -69,6 +69,7 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
   RoomAudioMode get _audioMode => _pcmOption && _pcmTrial ? RoomAudioMode.pcmProgram : RoomAudioMode.rtcAudio;
   String? _message;
   List<String> _interfaces = const [];
+  Map<String, String> _interfaceNames = const {};
 
   @override
   void initState() {
@@ -81,13 +82,20 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
   Future<void> _findInterfaces() async {
     try {
       final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4);
-      final addresses = interfaces.expand((interface) => interface.addresses)
-          .where((address) => isLanIpv4(address)).map((address) => address.address)
-          .toSet().toList();
+      final names = <String, String>{
+        for (final interface in interfaces)
+          for (final address in interface.addresses)
+            if (isLanIpv4(address)) address.address: interface.name,
+      };
+      final addresses = names.keys.toList();
       if (!mounted) return;
       setState(() {
         _interfaces = addresses;
-        if (addresses.length == 1 && _address.text.isEmpty) _address.text = addresses.single;
+        _interfaceNames = names;
+        if (addresses.isNotEmpty && !addresses.contains(_address.text.trim())) {
+          // After toggling Wi-Fi/hotspot, a previously selected IP may be stale.
+          _address.text = addresses.length == 1 ? addresses.single : '';
+        }
       });
     } on Object { /* Manual private address remains available. */ }
   }
@@ -394,12 +402,13 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
             if (_directorRole) ...[
             TextField(controller: _address,
               decoration: const InputDecoration(labelText: 'Guide private IPv4')),
+            const Text('Use the address on the shared Wi-Fi or hotspot. Connect guests to that network first; if the guide IP changes, end the room and start a fresh one.'),
             OutlinedButton(onPressed: _busy || _closing ? null : _findInterfaces,
               child: const Text('Find local Wi-Fi address')),
             if (_interfaces.isNotEmpty)
               Wrap(spacing: 6, children: [
                 for (final address in _interfaces)
-                  ActionChip(label: Text(address), onPressed: _busy ? null : () {
+                  ActionChip(label: Text('${_interfaceNames[address] ?? 'LAN'} · $address'), onPressed: _busy ? null : () {
                     _address.text = address;
                   }),
               ]),
@@ -447,6 +456,17 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
               },
               icon: const Icon(Icons.copy),
               label: const Text('Copy guest link')),
+            if (_guideBackgroundActive)
+              OutlinedButton.icon(
+                onPressed: () async {
+                  try { await _guideBackground.shareInvitation(host.invitation); }
+                  on Object {
+                    if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Share unavailable. Copy the guest link instead.')));
+                  }
+                },
+                icon: const Icon(Icons.share_outlined),
+                label: const Text('Share guest link')),
             Text(host.audioMode == RoomAudioMode.pcmProgram
               ? 'Guests must select experimental PCM before joining.' : 'Browser guests and native test listeners use microphone-only voice mode.'),
             Text('Members: ${host.guests.length} / ${host.server.authority.capacity}'),

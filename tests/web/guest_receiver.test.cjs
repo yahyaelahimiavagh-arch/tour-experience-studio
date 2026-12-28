@@ -9,10 +9,10 @@ const source = fs.readFileSync(path.resolve(__dirname,
 const id = c => c.repeat(32);
 const invite = id('a'), memberId = id('b'), token = id('c'), sessionId = id('d');
 
-function harness({hash = '#' + invite, denyJoin = false, deferJoin = false, badAnswer = false} = {}) {
+function harness({hash = '#' + invite, denyJoin = false, deferJoin = false, badAnswer = false, failRelease = 0} = {}) {
   const calls = [], elements = {}, timers = new Map();
   let n = 0, settle, peer, historyPath;
-  for (const name of ['audio','join','play','mute','leave','status']) {
+  for (const name of ['audio','join','play','mute','leave','status','diagnostics','metrics']) {
     elements[name] = {hidden:false, listeners:{}, muted:true, srcObject:null,
       addEventListener(type, cb) { this.listeners[type] = cb; },
       play() { return Promise.resolve(); }, pause() {}};
@@ -40,6 +40,7 @@ function harness({hash = '#' + invite, denyJoin = false, deferJoin = false, badA
     async setLocalDescription(answer) { this.localDescription = answer; }
     addEventListener() {}
     removeEventListener() {}
+    async getStats() {return new Map([['audio',{type:'inbound-rtp',kind:'audio',packetsReceived:123,packetsLost:2,jitter:0.003}]]);}
     close() { this.closed = true; }
   }
   const joined = {version:1,audioMode:'rtcAudio',memberId,memberToken:token,sessionId,offer:'synthetic'};
@@ -68,11 +69,17 @@ function harness({hash = '#' + invite, denyJoin = false, deferJoin = false, badA
         return reply({accepted:true});
       }
       if (url.endsWith('/status')) return reply({sessionId,answered:true,connection:'connected',hostMuted:false});
-      if (url.endsWith('/leave')) return reply({left:true});
+      if (url.endsWith('/leave')) {if (failRelease > 0) {failRelease--; throw Error('offline');} return reply({left:true});}
       throw Error('unexpected request');
     }
   });
-  return {elements,calls,timers,get peer(){return peer;},get historyPath(){return historyPath;},finishJoin(){settle();}};
+  return {elements,calls,timers,get peer(){return peer;},get historyPath(){return historyPath;},finishJoin(){settle();},
+    async runTimer(ms) {
+      const entry=[...timers.entries()].find(([,timer])=>timer.ms===ms);
+      assert.ok(entry, 'missing timer '+ms);
+      timers.delete(entry[0]);
+      await entry[1].fn();
+    }};
 }
 
 test('join receives only audio, waits for authority, local mute and leave clean up', async()=>{
@@ -121,4 +128,38 @@ test('unsafe SDP answer is never submitted',async()=>{
   assert.equal(h.calls.some(call=>call.url.endsWith('/answer')),false);
   assert.equal(h.peer.closed,true);
   assert.equal(h.elements.audio.muted,true);
+});
+
+test('connection recovery retires prior membership before rejoin, preserves local mute', async()=>{
+  const h=harness();
+  await h.elements.join.listeners.click();
+  await new Promise(setImmediate);
+  assert.match(h.elements.metrics.textContent,/Received: 123/);
+  h.elements.mute.listeners.click();
+  const prior=h.peer;
+  prior.connectionState='failed';
+  prior.onconnectionstatechange();
+  assert.equal(prior.closed,true);
+  assert.equal(h.elements.audio.muted,true);
+  assert.match(h.elements.status.textContent,/reconnecting/);
+  await h.runTimer(2000);
+  assert.notEqual(h.peer,prior);
+  assert.equal(h.calls[3].url,'/v1/members/'+memberId+'/leave');
+  assert.equal(h.calls[4].url,'/v1/join');
+  assert.equal(h.elements.audio.muted,true);
+  h.elements.leave.listeners.click();
+});
+
+test('unreachable old member does not consume another slot; cancel aborts recovery', async()=>{
+  const h=harness({failRelease:1});
+  await h.elements.join.listeners.click();
+  h.peer.connectionState='failed';
+  h.peer.onconnectionstatechange();
+  await h.runTimer(2000);
+  assert.equal(h.calls.filter(c=>c.url==='/v1/join').length,1);
+  assert.match(h.elements.status.textContent,/2\/2/);
+  h.elements.leave.listeners.click();
+  await new Promise(setImmediate);
+  assert.equal(h.timers.size,0);
+  assert.equal(h.calls.filter(c=>c.url==='/v1/join').length,1);
 });

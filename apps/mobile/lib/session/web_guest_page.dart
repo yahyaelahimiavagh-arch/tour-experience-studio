@@ -24,6 +24,10 @@ const webGuestHtml = r'''
       <button type="button" id="mute" hidden>Mute my audio</button>
       <button type="button" id="leave" hidden>Leave tour</button>
     </div>
+    <details id="diagnostics" hidden><summary>Connection details</summary>
+      <p id="metrics">Waiting for audio statistics.</p>
+      <p>Packet counts and arrival jitter are not end-to-end latency.</p>
+    </details>
     <audio id="audio" playsinline></audio>
   </section>
   <footer>Trusted Wi-Fi pilot · Voice only · Keep this page open</footer>
@@ -51,6 +55,7 @@ button:disabled{opacity:.48;cursor:default}
 #join,#play{background:#56dcb5;color:#112b29}
 .controls{display:flex;gap:10px;margin-top:10px}
 .controls button{background:#334a5b;color:#f5f8fa;flex:1;font-size:14px}
+details{margin-top:18px;font-size:13px;color:#bed0db}summary{cursor:pointer;font-weight:600}
 footer{text-align:center;margin-top:20px;font-size:12px}
 ''';
 
@@ -60,6 +65,7 @@ const webGuestJs = r'''
   const el = id => document.getElementById(id);
   const audio = el('audio'), join = el('join'), play = el('play');
   const mute = el('mute'), leave = el('leave'), status = el('status');
+  const diagnostics = el('diagnostics'), metrics = el('metrics');
   const isToken = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
   const invitation = location.hash.slice(1);
   // Keep the invitation in this document's memory only.
@@ -92,17 +98,25 @@ const webGuestJs = r'''
     } finally { clearTimeout(timer); }
   }
   function memberPath(s, action) { return '/v1/members/' + s.memberId + '/' + action; }
+  // Retire the previous member before spending another slot. Missing/expired
+  // membership also counts as retired. Keep retries in memory only.
   function release(s) {
-    if (s.memberId && s.token && !s.released) {
-      s.released = true;
-      request(memberPath(s, 'leave'), s.token, 'POST', undefined, 5000, true).catch(() => {});
-    }
+    if (!s.memberId || !s.token || s.released) return Promise.resolve(true);
+    if (s.releasePromise) return s.releasePromise;
+    s.releasePromise = request(memberPath(s, 'leave'), s.token, 'POST', undefined, 5000, true)
+      .then(result => { s.released = result.left === true; return s.released; })
+      .catch(error => {
+        s.released = [401,410].includes(error.code);
+        return s.released;
+      }).finally(() => { s.releasePromise = null; });
+    return s.releasePromise;
   }
-  function stop(s, message) {
-    if (active !== s) return;
-    active = null;
+  function detachMedia(s) {
     clearTimeout(s.poll);
     clearTimeout(s.deadline);
+    clearTimeout(s.retry);
+    s.deadline = null;
+    s.authorized = false;
     if (s.peer) {
       s.peer.ontrack = null;
       s.peer.onconnectionstatechange = null;
@@ -112,11 +126,44 @@ const webGuestJs = r'''
     audio.muted = true;
     audio.pause();
     audio.srcObject = null;
+    diagnostics.hidden = true;
+    metrics.textContent = 'Waiting for audio statistics.';
+  }
+  function stop(s, message) {
+    if (active !== s) return;
+    active = null;
+    detachMedia(s);
     release(s);
     join.hidden = false;
     join.disabled = !allowed;
+    join.textContent = s.everAuthorized ? 'Join again' : 'Join & listen';
     mute.hidden = leave.hidden = play.hidden = true;
     say(message);
+  }
+  function recover(s) {
+    if (active !== s || s.recovering) return;
+    if (!s.everAuthorized || s.retriesLeft <= 0) {
+      stop(s, 'Connection lost. Check the guide’s Wi-Fi and join again.');
+      return;
+    }
+    detachMedia(s);
+    s.recovering = true;
+    s.retriesLeft--;
+    play.hidden = mute.hidden = true;
+    say('Connection interrupted · reconnecting (' + (2 - s.retriesLeft) + '/2)…');
+    // Do not use navigator.onLine: the LAN may work with no WAN access.
+    s.retry = setTimeout(async () => {
+      if (active !== s) return;
+      const retired = await release(s);
+      if (active !== s) return;
+      if (!retired) {
+        s.recovering = false;
+        recover(s);
+        return;
+      }
+      active = null;
+      await start(s);
+    }, s.retriesLeft === 1 ? 2000 : 6000);
   }
   function connected(peer) {
     return peer.connectionState === 'connected' ||
@@ -124,14 +171,14 @@ const webGuestJs = r'''
   }
   function armDeadline(s) {
     if (s.deadline == null) s.deadline = setTimeout(
-      () => stop(s, 'Connection timed out. Check shared Wi-Fi and join again.'), 20000);
+      () => recover(s), 20000);
   }
   function connectionChanged(s) {
     if (active !== s) return;
     const peer = s.peer;
     if (['failed','closed'].includes(peer.connectionState) ||
         ['failed','closed'].includes(peer.iceConnectionState)) {
-      stop(s, 'Connection lost. Check Wi-Fi and join again.');
+      recover(s);
     } else if (!connected(peer)) {
       audio.muted = true;
       play.hidden = true;
@@ -145,16 +192,36 @@ const webGuestJs = r'''
   function tryPlay(s) {
     if (active !== s || !s.authorized || !audio.srcObject) return;
     Promise.resolve(audio.play()).then(() => {
-      if (active === s) play.hidden = true;
+      if (active === s && !s.recovering) play.hidden = true;
     }).catch(() => {
-      if (active === s && s.authorized) play.hidden = false;
+      if (active === s && s.authorized && !s.recovering) play.hidden = false;
     });
   }
+  async function updateMetrics(s) {
+    if (s.statsBusy || typeof s.peer.getStats !== 'function') return;
+    s.statsBusy = true;
+    try {
+      const reports = await s.peer.getStats();
+      if (active !== s || !s.authorized) return;
+      let sample;
+      reports.forEach(r => {
+        if (r.type === 'inbound-rtp' && (!r.kind || r.kind === 'audio')) sample = r;
+      });
+      if (!sample) return;
+      const received = Number.isFinite(sample.packetsReceived) ? sample.packetsReceived : null;
+      const lost = Number.isFinite(sample.packetsLost) ? Math.max(0, sample.packetsLost) : null;
+      const jitter = Number.isFinite(sample.jitter) && sample.jitter >= 0 ?
+        (sample.jitter * 1000).toFixed(1) + ' ms' : 'unavailable';
+      metrics.textContent = 'Received: ' + (received ?? '—') + ' · lost: ' + (lost ?? '—') +
+        ' · arrival jitter: ' + jitter;
+    } catch (_) { /* Optional diagnostics must not delay or stop narration. */ }
+    finally { s.statsBusy = false; }
+  }
   async function heartbeat(s) {
-    if (active !== s) return;
+    if (active !== s || s.recovering) return;
     try {
       const result = await request(memberPath(s, 'status'), s.token, 'GET');
-      if (active !== s) return;
+      if (active !== s || s.recovering) return;
       if (result.sessionId !== s.sessionId || typeof result.answered !== 'boolean' ||
           typeof result.hostMuted !== 'boolean') throw new Error('invalid_status');
       s.failures = 0;
@@ -163,6 +230,9 @@ const webGuestJs = r'''
       audio.muted = !s.authorized || s.localMuted || result.hostMuted;
       mute.hidden = !s.authorized;
       if (s.authorized) {
+        s.everAuthorized = true;
+        diagnostics.hidden = false;
+        void updateMetrics(s);
         clearTimeout(s.deadline);
         s.deadline = null;
         say(result.hostMuted ? 'The guide has muted the microphone.' :
@@ -170,17 +240,22 @@ const webGuestJs = r'''
         if (!wasAuthorized) tryPlay(s);
       } else {
         play.hidden = true;
+        diagnostics.hidden = true;
         say('Connecting to the guide…');
         armDeadline(s);
       }
     } catch (error) {
-      if (active !== s) return;
+      if (active !== s || s.recovering) return;
       s.authorized = false;
       armDeadline(s);
       audio.muted = true;
-      play.hidden = mute.hidden = true;
-      if ([401,403,404,410].includes(error.code) || ++s.failures >= 2) {
-        stop(s, 'Tour ended or connection lost. Join again if the guide is live.');
+      diagnostics.hidden = play.hidden = mute.hidden = true;
+      if ([401,403,404,410].includes(error.code)) {
+        stop(s, 'Tour ended or access expired. Join again if the guide is live.');
+        return;
+      }
+      if (++s.failures >= 2) {
+        recover(s);
         return;
       }
       say('Connection interrupted. Checking the room…');
@@ -207,15 +282,17 @@ const webGuestJs = r'''
       /(?:^|\r?\n)a=recvonly(?:\r?\n|$)/.test(media[0]) &&
       !/(?:^|\r?\n)a=(?:sendrecv|sendonly)(?:\r?\n|$)/.test(media[0]);
   }
-  async function start() {
+  async function start(previous = null) {
     if (active || !allowed) return;
-    const s = {localMuted:false, failures:0, authorized:false, released:false};
+    const s = {localMuted:previous?.localMuted ?? false, failures:0, authorized:false,
+      released:false, everAuthorized:previous?.everAuthorized ?? false,
+      retriesLeft:previous?.retriesLeft ?? 2, expectedSession:previous?.sessionId ?? previous?.expectedSession};
     active = s;
     join.hidden = true;
     leave.hidden = false;
-    mute.textContent = 'Mute my audio';
+    mute.textContent = s.localMuted ? 'Resume my audio' : 'Mute my audio';
     audio.muted = true;
-    say('Joining the guide’s room…');
+    say(previous ? 'Rejoining the guide’s room…' : 'Joining the guide’s room…');
     try {
       const result = await request('/v1/join', invitation, 'POST',
         {version:1, role:'guest', audioMode:'rtcAudio'}, 28000);
@@ -226,11 +303,12 @@ const webGuestJs = r'''
       if (result.version !== 1 || result.audioMode !== 'rtcAudio' ||
           !isToken(result.sessionId) || !s.memberId || typeof result.offer !== 'string' ||
           result.offer.length > 94000) throw new Error('invalid_offer');
+      if (s.expectedSession && s.expectedSession !== result.sessionId) throw new Error('session_changed');
       s.sessionId = result.sessionId;
       const peer = s.peer = new RTCPeerConnection({iceServers:[]});
       peer.onconnectionstatechange = peer.oniceconnectionstatechange = () => connectionChanged(s);
       peer.ontrack = event => {
-        if (active !== s) return;
+        if (active !== s || s.recovering) return;
         if (event.track.kind !== 'audio' || audio.srcObject) {
           event.track.enabled = false;
           return;
@@ -239,29 +317,36 @@ const webGuestJs = r'''
         tryPlay(s);
       };
       await peer.setRemoteDescription({type:'offer', sdp:result.offer});
-      if (active !== s) return;
+      if (active !== s || s.recovering) return;
       const transceivers = peer.getTransceivers();
       if (transceivers.length !== 1 || transceivers[0].receiver.track.kind !== 'audio' ||
           transceivers[0].sender.track !== null) throw new Error('not_receive_only');
       transceivers[0].direction = 'recvonly';
       await peer.setLocalDescription(await peer.createAnswer());
       await gather(peer);
-      if (active !== s) return;
+      if (active !== s || s.recovering) return;
       const answer = peer.localDescription.sdp;
       if (!receiveOnly(answer)) throw new Error('invalid_answer');
       const accepted = await request(memberPath(s, 'answer'), s.token, 'POST', {answer}, 28000);
-      if (active !== s) return;
+      if (active !== s || s.recovering) return;
       if (accepted.accepted !== true) throw new Error('answer_rejected');
       armDeadline(s);
       await heartbeat(s);
     } catch (error) {
+      if (active !== s || s.recovering) return;
+      // Never automatically retry an explicit rejection, unknown membership,
+      // or changed room. A failed join without credentials might have taken
+      // a server slot, so wait for the owner to retry rather than duplicate it.
+      if (s.memberId && s.everAuthorized && s.retriesLeft > 0 && error.name === 'AbortError') {
+        recover(s); return;
+      }
       stop(s, error.code === 401 ? 'Invitation rejected. Ask your guide for a new link.' :
         error.code === 409 ? 'Room full or answer rejected. Ask your guide.' :
         error.code === 400 ? 'Use a microphone-only room. PCM music mode is not supported yet.' :
         'Could not connect. Check shared Wi-Fi and join again.');
     }
   }
-  join.addEventListener('click', start);
+  join.addEventListener('click', () => start());
   play.addEventListener('click', () => { if (active) tryPlay(active); });
   mute.addEventListener('click', () => {
     if (!active || !active.authorized) return;

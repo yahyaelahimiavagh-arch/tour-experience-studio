@@ -25,6 +25,8 @@ class GuideBackgroundAudio {
     }
   }
 
+  Future<void> shareInvitation(String invitation) => channel.invokeMethod<void>('share', {'invitation': invitation});
+
   Future<void> stop() async {
     try { await channel.invokeMethod<void>('stop').timeout(const Duration(seconds: 3)); }
     on Object { /* Guide media teardown remains independent of the service. */ }
