@@ -1,14 +1,14 @@
-# Tour Experience Studio — Public Engineering Master Plan v1.0
+# Tour Experience Studio — Public Engineering Master Plan v1.1
 
-Status: implementation baseline. This is the public technical roadmap; private strategy is maintained separately.
+Status: browser-first guest architecture approved; implementation and physical validation pending. This is the public technical roadmap; private strategy is maintained separately.
 
 ## Product contract
 
-A director leads a physical tour through one session. Guests join and listen on their own phones. Approved assistants may contribute video. Optional music scenes are triggered by location suggestions or manually, with director control. Voice remains primary and visual media is optional. No feature is considered released until its acceptance evidence is recorded.
+A director leads a physical tour through one session. Guests join and listen in their phone or laptop browsers without installing an app or creating an account. The director uses the native Flutter studio app. Approved assistants may contribute video, subject to browser permission and secure-context requirements. The existing native guest remains a development/reference fallback, not a required traveler installation. Optional music scenes are triggered by location suggestions or manually, with director control. Voice remains primary and visual media is optional. No feature is considered released until its acceptance evidence is recorded.
 
 ## Architecture hypotheses
 
-- Flutter/Dart for mobile UI and portable domain logic.
+- Flutter/Dart for the director studio and portable domain logic. Serve a lightweight, self-contained guest web client directly from the director phone's local session server; private LAN IP and QR invitation are the entry point. No cloud dependency for the local guest path.
 - Native platform bridges where microphone, audio DSP, WebRTC source injection, routing or lifecycle need them.
 - WebRTC media transport candidate. Local signaling/transport, WAN-free operation, cross-platform hotspot behavior and fan-out capacity must be independently measured.
 - Mix microphone and authorized soundtrack once at source for early trials; ensure actual outbound audio contains both. Duck music in response to voice activity, with smooth attack/release, limiter, manual override and immediate silence.
@@ -20,6 +20,20 @@ A director leads a physical tour through one session. Guests join and listen on 
 ## Roles and privacy
 
 Director controls the session, music and program; contributor can publish only approved sources; guests subscribe and have local control. Organization/content administration is deferred. Membership and permissions must be enforced by the session authority. Location, recording, microphone and camera require intentional activation and appropriate consent. No collection of raw personal data by default.
+
+## Browser-first guest delivery (immediate priority)
+
+The director starts a room and explicitly shares its local private IP/port and a session-scoped QR invitation. On the same trusted LAN or supported hotspot, guests open the browser page, tap Listen, and receive the guide's live audio. All guest assets must be served locally; no external CDN, account, app install, or internet required by the LAN path. Keep the existing media/session authority and do not duplicate the audio engine. Closed rooms invalidate invitations and end active access.
+
+| Gate | Scope and evidence |
+|---|---|
+| WEB-01 | Minimal same-origin LAN guest page using existing authorized room/WebRTC mic-only signaling, explicit user-gesture playback, mute/leave and errors. Serve embedded assets from the guide app; reject invalid invitations and non-private binding. First physical test: director Android phone and laptop Chrome on trusted Wi-Fi, then with WAN disabled. |
+| WEB-02 | QR/deep link, Android Chrome and iPhone Safari compatibility, hotspot/isolation behavior, reconnect and screen-lock limitations; measure latency and capacity. No compatibility or background guarantee until verified. |
+| WEB-03 | Voice-first mixed program support: validate browser PCM playback or a compatible media-track strategy before claiming soundtrack, ducking or cue synchronization. Add approved route itinerary, current stop and map data; offline assets must remain rights-compatible and local. |
+| WEB-04 | Approved video viewing, still images, announcements and moderated questions; test voice-priority behavior. Browser assistant publishing and guest geolocation require a trusted secure context and explicit consent. Explore a secure browser path before requiring another installation; plain private-IP HTTP cannot be assumed to permit camera or location. |
+| WEB-05 | Production security/HTTPS strategy, accessible multilingual guest UI, measured fan-out/battery and disconnect behavior, online guest mode and pilot readiness. No paid infrastructure without approval. |
+
+Local HTTP is a restricted trusted-network development mode, not a production security claim. WebRTC media encryption does not encrypt HTTP signaling; session credentials must be short-lived, scoped, excluded from logs and not sent to third parties. Avoid exposing privileged director controls or personal data to guest browsers. Preserve the native test receiver and earlier source gates; prioritize WEB-01 before further native guest UI expansion.
 
 ## Roadmap and acceptance gates
 
