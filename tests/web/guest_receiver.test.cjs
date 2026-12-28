@@ -9,11 +9,11 @@ const source = fs.readFileSync(path.resolve(__dirname,
 const id = c => c.repeat(32);
 const invite = id('a'), memberId = id('b'), token = id('c'), sessionId = id('d');
 
-function harness({hash = '#' + invite, denyJoin = false, deferJoin = false, badAnswer = false, failRelease = 0} = {}) {
+function harness({hash = '#' + invite, denyJoin = false, deferJoin = false, badAnswer = false, failRelease = 0, pin = '', initialState = 'connected'} = {}) {
   const calls = [], elements = {}, timers = new Map();
   let n = 0, settle, peer, historyPath;
-  for (const name of ['audio','join','play','mute','leave','status','diagnostics','metrics']) {
-    elements[name] = {hidden:false, listeners:{}, muted:true, srcObject:null,
+  for (const name of ['audio','join','play','mute','leave','status','diagnostics','metrics','pin','pinLabel']) {
+    elements[name] = {hidden:false, listeners:{}, muted:true, srcObject:null, value:name==='pin' ? pin : '',
       addEventListener(type, cb) { this.listeners[type] = cb; },
       play() { return Promise.resolve(); }, pause() {}};
   }
@@ -21,8 +21,8 @@ function harness({hash = '#' + invite, denyJoin = false, deferJoin = false, badA
     constructor(config) {
       assert.equal(config.iceServers.length, 0);
       this.iceGatheringState = 'complete';
-      this.connectionState = 'connected';
-      this.iceConnectionState = 'connected';
+      this.connectionState = initialState;
+      this.iceConnectionState = initialState;
       peer = this;
       this.track = {kind:'audio'};
       this.transceiver = {receiver:{track:this.track}, sender:{track:null}};
@@ -56,8 +56,8 @@ function harness({hash = '#' + invite, denyJoin = false, deferJoin = false, badA
       assert.equal(opts.credentials,'omit');
       assert.equal(opts.redirect,'error');
       if (url === '/v1/join') {
-        assert.equal(opts.headers.Authorization,'Bearer '+invite);
-        assert.deepEqual(JSON.parse(opts.body),{version:1,role:'guest',audioMode:'rtcAudio'});
+        assert.equal(opts.headers.Authorization,'Bearer '+(hash ? invite : elements.pin.value));
+        assert.deepEqual(JSON.parse(opts.body),{version:1,role:'guest',audioMode:'rtcAudio',browser:true});
         if (denyJoin) return reply({},401);
         if (deferJoin) return new Promise(resolve=>{settle=()=>resolve(reply(joined));});
         return reply(joined);
@@ -84,7 +84,7 @@ function harness({hash = '#' + invite, denyJoin = false, deferJoin = false, badA
 
 test('join receives only audio, waits for authority, local mute and leave clean up', async()=>{
   const h = harness();
-  assert.equal(h.historyPath,'/room');
+  assert.equal(h.historyPath,'/');
   assert.equal(h.calls.length,0);
   await h.elements.join.listeners.click();
   assert.equal(h.calls.length,3);
@@ -107,7 +107,7 @@ test('missing or rejected invitation cannot listen',async()=>{
   assert.equal(missing.elements.join.disabled,true);
   const denied=harness({denyJoin:true});
   await denied.elements.join.listeners.click();
-  assert.match(denied.elements.status.textContent,/rejected/);
+  assert.match(denied.elements.status.textContent,/Incorrect PIN|expired invitation/);
   assert.equal(denied.elements.audio.muted,true);
   assert.equal(denied.peer,undefined);
 });
@@ -162,4 +162,31 @@ test('unreachable old member does not consume another slot; cancel aborts recove
   await new Promise(setImmediate);
   assert.equal(h.timers.size,0);
   assert.equal(h.calls.filter(c=>c.url==='/v1/join').length,1);
+});
+
+test('manual short address requires a valid PIN and joins without the full URL',async()=>{
+  const h=harness({hash:''});
+  assert.equal(h.elements.join.disabled,true);
+  assert.equal(h.elements.pinLabel.hidden,false);
+  h.elements.pin.value='12345';
+  h.elements.pin.listeners.input();
+  assert.equal(h.elements.join.disabled,true);
+  h.elements.pin.value='123456';
+  h.elements.pin.listeners.input();
+  assert.equal(h.elements.join.disabled,false);
+  await h.elements.join.listeners.click();
+  assert.equal(h.calls[0].opts.headers.Authorization,'Bearer 123456');
+  assert.match(h.elements.status.textContent,/Connected/);
+  h.elements.leave.listeners.click();
+});
+test('initial ICE connection failure retries after retiring known member',async()=>{
+  const h=harness({initialState:'checking'});
+  await h.elements.join.listeners.click();
+  assert.match(h.elements.status.textContent,/browser ICE: checking/);
+  await h.runTimer(20000);
+  assert.match(h.elements.status.textContent,/reconnecting/);
+  await h.runTimer(2000);
+  assert.equal(h.calls[3].url,'/v1/members/'+memberId+'/leave');
+  assert.equal(h.calls[4].url,'/v1/join');
+  h.elements.leave.listeners.click();
 });

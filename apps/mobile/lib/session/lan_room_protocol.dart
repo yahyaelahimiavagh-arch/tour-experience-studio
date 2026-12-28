@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import '../domain.dart';
@@ -87,6 +88,29 @@ String _sdp(Object? value) {
   return value;
 }
 
+/// Preserve mDNS host candidates and add LAN-observed IPv4 alternatives for
+/// UDP host candidates. This is a trusted-LAN interoperability fallback, not
+/// proof the candidate's socket is reachable; original candidates remain.
+String addLanMdnsAlternates(String sdp, String address) {
+  final ip = InternetAddress.tryParse(address);
+  if (ip == null || !isLanIpv4(ip)) return sdp;
+  final lines = sdp.split(RegExp(r'\r?\n'));
+  final output = <String>[];
+  final known = lines.toSet();
+  for (final line in lines) {
+    output.add(line);
+    if (!line.startsWith('a=candidate:')) continue;
+    final fields = line.split(RegExp(r' +'));
+    if (fields.length < 8 || fields[2].toLowerCase() != 'udp' ||
+        !fields[4].toLowerCase().endsWith('.local') ||
+        fields[6] != 'typ' || fields[7] != 'host') continue;
+    fields[4] = address;
+    final alternative = fields.join(' ');
+    if (known.add(alternative)) output.add(alternative);
+  }
+  return output.join(sdp.contains('\r\n') ? '\r\n' : '\n');
+}
+
 String _id(Object? value) {
   if (value is! String || !_hexToken(value)) throw const FormatException('Invalid ID');
   return value;
@@ -117,6 +141,29 @@ class LanRoomServer {
   final void Function() _onChange;
   Timer? _sweep;
   bool _closed = false;
+  final String browserPin = Random.secure().nextInt(1000000).toString().padLeft(6, '0');
+  final Set<String> _browserMembers = {};
+  DateTime? _pinWindow;
+  int _pinFailures = 0;
+
+  // Only manual browser joins can use a short, rate-limited room PIN.
+  String? _joinToken(HttpRequest request) {
+    final full = _bearer(request);
+    if (full != null) return full;
+    final auth = request.headers.value(HttpHeaders.authorizationHeader);
+    if (auth == null || !RegExp(r'^Bearer [0-9]{6}$').hasMatch(auth)) return null;
+    final now = DateTime.now();
+    if (_pinWindow == null || now.difference(_pinWindow!) >= const Duration(minutes: 1)) {
+      _pinWindow = now;
+      _pinFailures = 0;
+    }
+    if (_pinFailures >= 10) throw const RoomFault(429, 'pin_try_later');
+    if (auth.substring(7) != browserPin) {
+      _pinFailures++;
+      return null;
+    }
+    return invite.token;
+  }
 
   static Future<LanRoomServer> start({
     required InternetAddress address,
@@ -132,7 +179,9 @@ class LanRoomServer {
     if (!isLanIpv4(address, allowLoopback: allowLoopback)) {
       throw const FormatException('Private IPv4 required');
     }
-    final http = await HttpServer.bind(address, 0);
+    // Prefer a stable, easy-to-type port; fall back if already occupied.
+    final http = await HttpServer.bind(address, 8080)
+        .onError<SocketException>((_, __) => HttpServer.bind(address, 0));
     final invite = RoomInvite._(
       Uri(scheme: 'http', host: address.address, port: http.port),
       authority.invitation,
@@ -155,6 +204,7 @@ class LanRoomServer {
 
   Future<void> _remove(String id) async {
     authority.remove(id);
+    _browserMembers.remove(id);
     coordination?.removeGuest(id);
     // Invalidate optional video without delaying audio peer removal.
     final removeVideo = visual?.removeGuest(id);
@@ -180,7 +230,12 @@ class LanRoomServer {
     }
     final role = body['role'];
     if (role is! String) throw const RoomFault(400, 'role_required');
-    final credentials = authority.join(_bearer(request), role: role);
+    final browser = body['browser'] == true;
+    if (browser && audioMode != RoomAudioMode.rtcAudio) {
+      throw const RoomFault(400, 'browser_voice_only');
+    }
+    final credentials = authority.join(browser ? _joinToken(request) : _bearer(request), role: role);
+    if (browser) _browserMembers.add(credentials.memberId);
     _onChange();
     try {
       final offer = await media.offer(credentials.memberId, (state) {
@@ -201,7 +256,7 @@ class LanRoomServer {
         'sessionId': credentials.sessionId,
         'memberId': credentials.memberId,
         'memberToken': credentials.token,
-        'offer': _sdp(offer),
+        'offer': _sdp(browser ? addLanMdnsAlternates(offer, invite.endpoint.host) : offer),
       };
     } on Object {
       await _remove(credentials.memberId);
@@ -239,7 +294,12 @@ class LanRoomServer {
       final answer = _sdp(body['answer']);
       authority.beginAnswer(id, token);
       try {
-        await media.accept(id, answer).timeout(_requestTimeout);
+        final peerAddress = request.connectionInfo?.remoteAddress;
+        final resolved = _browserMembers.contains(id) && peerAddress != null &&
+                isLanIpv4(peerAddress)
+            ? addLanMdnsAlternates(answer, peerAddress.address)
+            : answer;
+        await media.accept(id, resolved).timeout(_requestTimeout);
         if (!authority.completeAnswer(id)) throw const RoomFault(410, 'member_expired');
       } on Object {
         await _remove(id);
@@ -374,7 +434,7 @@ class LanRoomServer {
       if (_closed) throw const RoomFault(410, 'room_ended');
       if (request.uri.hasQuery) throw const RoomFault(400, 'query_not_supported');
       if (request.method == 'GET' &&
-          const {'/room', '/room.css', '/room.js'}.contains(request.uri.path)) {
+          const {'/', '/room', '/room.css', '/room.js'}.contains(request.uri.path)) {
         if (audioMode != RoomAudioMode.rtcAudio) {
           throw const RoomFault(409, 'browser_voice_only');
         }
@@ -386,6 +446,7 @@ class LanRoomServer {
           'microphone=(), camera=(), geolocation=()');
         response.headers.set('X-Frame-Options', 'DENY');
         switch (request.uri.path) {
+          case '/':
           case '/room':
             response.headers.contentType = ContentType.html;
             response.write(webGuestHtml);

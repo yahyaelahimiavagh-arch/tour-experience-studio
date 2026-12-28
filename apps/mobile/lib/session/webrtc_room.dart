@@ -237,6 +237,8 @@ class LanRoomHost {
   }
 
   String get invitation => server.invite.toString();
+  String get browserAddress => '${server.invite.endpoint.host}:${server.invite.endpoint.port}';
+  String get browserPin => server.browserPin;
   List<GuestView> get guests => server.authority.guests;
   bool get muted => server.authority.muted;
   bool get programFailed {

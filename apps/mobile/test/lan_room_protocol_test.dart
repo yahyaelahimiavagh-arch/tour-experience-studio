@@ -72,7 +72,7 @@ void main() {
       audioMode: RoomAudioMode.pcmProgram);
     final http = HttpClient();
     try {
-      for (final path in ['/room', '/room.css', '/room.js']) {
+      for (final path in ['/', '/room', '/room.css', '/room.js']) {
         final req = await http.getUrl(server.invite.endpoint.replace(path: path));
         final res = await req.close();
         expect(res.statusCode, 200);
@@ -82,7 +82,7 @@ void main() {
         expect(res.headers.value('referrer-policy'), 'no-referrer');
         final body = await utf8.decoder.bind(res).join();
         expect(body, isNot(contains(server.invite.token)));
-        if (path == '/room') {
+        if (path == '/' || path == '/room') {
           expect(res.headers.contentType?.mimeType, 'text/html');
           expect(body, contains('/room.js'));
         }
@@ -107,6 +107,40 @@ void main() {
       await server.close();
       await pcm.close();
     }
+  });
+
+  test('browser PIN only works at join, is rate limited, and keeps full QR valid', () async {
+    final authority = RoomAuthority();
+    final media = FakeMedia();
+    final server = await LanRoomServer.start(address: InternetAddress.loopbackIPv4,
+      authority: authority, media: media, onChange: () {}, allowLoopback: true);
+    final body = {'version': 1, 'role': 'guest', 'browser': true};
+    final wrong = server.browserPin == '000000' ? '111111' : '000000';
+    try {
+      expect(server.browserPin.length, 6);
+      expect(await rawPost(server.invite.endpoint, '/v1/join', server.browserPin,
+          {'version': 1, 'role': 'guest'}), 401);
+      expect(await rawPost(server.invite.endpoint, '/v1/join', server.browserPin, body), 200);
+      expect(authority.guests.length, 1);
+      for (var i = 0; i < 10; i++) {
+        expect(await rawPost(server.invite.endpoint, '/v1/join', wrong, body), 401);
+      }
+      expect(await rawPost(server.invite.endpoint, '/v1/join', wrong, body), 429);
+      expect(await rawPost(server.invite.endpoint, '/v1/join', server.invite.token, body), 200);
+      expect(authority.guests.length, 2);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('mDNS alternates retain original candidates and never rewrite public IPs', () {
+    const candidate = 'a=candidate:1 1 udp 123 abcd.local 50000 typ host';
+    final sdp = 'v=0\r\n$candidate\r\na=end-of-candidates\r\n';
+    final changed = addLanMdnsAlternates(sdp, '192.168.43.2');
+    expect(changed, contains(candidate));
+    expect(changed, contains('a=candidate:1 1 udp 123 192.168.43.2 50000 typ host'));
+    expect(addLanMdnsAlternates(changed, '192.168.43.2'), changed);
+    expect(addLanMdnsAlternates(sdp, '8.8.8.8'), sdp);
   });
 
   test('multi-guest independent authorization, duplicate answer, leave and rejoin', () async {

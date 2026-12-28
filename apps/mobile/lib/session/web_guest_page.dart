@@ -18,6 +18,9 @@ const webGuestHtml = r'''
     <h1>Listen to your guide</h1>
     <p>Stay on the guide’s Wi-Fi. No app, account or internet is needed for this local pilot.</p>
     <div class="status" role="status" aria-live="polite" id="status">Checking invitation…</div>
+    <label id="pinLabel" hidden>Tour PIN
+      <input id="pin" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" placeholder="6-digit PIN">
+    </label>
     <button type="button" id="join" disabled>Join &amp; listen</button>
     <button type="button" id="play" hidden>Play audio</button>
     <div class="controls">
@@ -49,7 +52,9 @@ h1{font-size:clamp(26px,6vw,34px);line-height:1.13;margin:12px 0}
 p,footer{color:#bed0db;font-size:14px}
 .status{margin:24px 0 18px;background:#12212e;border-radius:12px;padding:14px;min-height:62px;display:flex;align-items:center}
 button{border:0;border-radius:12px;font:inherit;font-weight:700;width:100%;min-height:48px;padding:12px 14px;cursor:pointer}
-button[hidden]{display:none}
+[hidden]{display:none!important}
+#pinLabel{display:block;margin-bottom:12px;font-weight:650}
+#pin{display:block;width:100%;padding:12px;margin-top:6px;border:1px solid #527085;border-radius:10px;background:#12212e;color:inherit;font:inherit;letter-spacing:3px}
 button:focus-visible{outline:3px solid #f8cf71;outline-offset:3px}
 button:disabled{opacity:.48;cursor:default}
 #join,#play{background:#56dcb5;color:#112b29}
@@ -68,15 +73,21 @@ const webGuestJs = r'''
   const diagnostics = el('diagnostics'), metrics = el('metrics');
   const isToken = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
   const invitation = location.hash.slice(1);
+  const pin = el('pin'), pinLabel = el('pinLabel');
+  const hasInvite = isToken(invitation);
+  const supportsRtc = typeof RTCPeerConnection === 'function';
+  const validPin = value => typeof value === 'string' && /^[0-9]{6}$/.test(value);
+  const credential = () => hasInvite ? invitation : pin.value.trim();
   // Keep the invitation in this document's memory only.
-  try { history.replaceState(null, '', '/room'); } catch (_) {}
+  if (hasInvite) { try { history.replaceState(null, '', '/'); } catch (_) {} }
   let active = null;
   const say = message => { status.textContent = message; };
-  const allowed = isToken(invitation) && typeof RTCPeerConnection === 'function';
-  join.disabled = !allowed;
-  say(!isToken(invitation) ? 'Open the full invitation link from your guide.' :
-    !allowed ? 'This browser does not support WebRTC. Try Chrome or Safari.' :
-    'Ready. Tap Join & listen to connect.');
+  const allowed = () => supportsRtc && (hasInvite || validPin(credential()));
+  pinLabel.hidden = hasInvite || !supportsRtc;
+  join.disabled = !allowed();
+  pin.addEventListener('input', () => { if (!active) join.disabled = !allowed(); });
+  say(!supportsRtc ? 'This browser does not support WebRTC. Try Chrome or Safari.' :
+    hasInvite ? 'Ready. Tap Join & listen to connect.' : 'Enter the PIN displayed on the guide’s phone.');
 
   // All URLs are fixed relative paths. No cookies, redirects, external fetches
   // or persistence. Never show SDP, credentials or raw server errors.
@@ -135,15 +146,16 @@ const webGuestJs = r'''
     detachMedia(s);
     release(s);
     join.hidden = false;
-    join.disabled = !allowed;
+    join.disabled = !allowed();
+    pinLabel.hidden = hasInvite;
     join.textContent = s.everAuthorized ? 'Join again' : 'Join & listen';
     mute.hidden = leave.hidden = play.hidden = true;
     say(message);
   }
   function recover(s) {
     if (active !== s || s.recovering) return;
-    if (!s.everAuthorized || s.retriesLeft <= 0) {
-      stop(s, 'Connection lost. Check the guide’s Wi-Fi and join again.');
+    if (!s.memberId || !s.sessionId || s.retriesLeft <= 0) {
+      stop(s, 'Local audio link failed. Check the hotspot and guide status, then join again.');
       return;
     }
     detachMedia(s);
@@ -241,7 +253,7 @@ const webGuestJs = r'''
       } else {
         play.hidden = true;
         diagnostics.hidden = true;
-        say('Connecting to the guide…');
+        say('Connecting locally · guide: ' + result.connection + ' · browser ICE: ' + s.peer.iceConnectionState);
         armDeadline(s);
       }
     } catch (error) {
@@ -283,19 +295,21 @@ const webGuestJs = r'''
       !/(?:^|\r?\n)a=(?:sendrecv|sendonly)(?:\r?\n|$)/.test(media[0]);
   }
   async function start(previous = null) {
-    if (active || !allowed) return;
+    if (active || !supportsRtc || (!previous && !allowed())) return;
     const s = {localMuted:previous?.localMuted ?? false, failures:0, authorized:false,
       released:false, everAuthorized:previous?.everAuthorized ?? false,
+      joinCredential:previous?.joinCredential ?? credential(),
       retriesLeft:previous?.retriesLeft ?? 2, expectedSession:previous?.sessionId ?? previous?.expectedSession};
     active = s;
     join.hidden = true;
+    pinLabel.hidden = true;
     leave.hidden = false;
     mute.textContent = s.localMuted ? 'Resume my audio' : 'Mute my audio';
     audio.muted = true;
     say(previous ? 'Rejoining the guide’s room…' : 'Joining the guide’s room…');
     try {
-      const result = await request('/v1/join', invitation, 'POST',
-        {version:1, role:'guest', audioMode:'rtcAudio'}, 28000);
+      const result = await request('/v1/join', s.joinCredential, 'POST',
+        {version:1, role:'guest', audioMode:'rtcAudio', browser:true}, 28000);
       if (isToken(result.memberId) && isToken(result.memberToken)) {
         s.memberId = result.memberId; s.token = result.memberToken;
       }
@@ -316,6 +330,7 @@ const webGuestJs = r'''
         audio.srcObject = new MediaStream([event.track]);
         tryPlay(s);
       };
+      say('Guide found · preparing local audio…');
       await peer.setRemoteDescription({type:'offer', sdp:result.offer});
       if (active !== s || s.recovering) return;
       const transceivers = peer.getTransceivers();
@@ -323,10 +338,12 @@ const webGuestJs = r'''
           transceivers[0].sender.track !== null) throw new Error('not_receive_only');
       transceivers[0].direction = 'recvonly';
       await peer.setLocalDescription(await peer.createAnswer());
+      say('Finding a direct Wi-Fi audio route…');
       await gather(peer);
       if (active !== s || s.recovering) return;
       const answer = peer.localDescription.sdp;
       if (!receiveOnly(answer)) throw new Error('invalid_answer');
+      say('Audio route found · checking connection…');
       const accepted = await request(memberPath(s, 'answer'), s.token, 'POST', {answer}, 28000);
       if (active !== s || s.recovering) return;
       if (accepted.accepted !== true) throw new Error('answer_rejected');
@@ -340,7 +357,9 @@ const webGuestJs = r'''
       if (s.memberId && s.everAuthorized && s.retriesLeft > 0 && error.name === 'AbortError') {
         recover(s); return;
       }
-      stop(s, error.code === 401 ? 'Invitation rejected. Ask your guide for a new link.' :
+      stop(s, error.code === 401 ? 'Incorrect PIN or expired invitation. Ask your guide.' :
+        error.code === 429 ? 'Too many wrong PIN attempts. Try again in one minute.' :
+        error.message === 'ice_timeout' ? 'No local Wi-Fi audio route found. Reconnect to the guide hotspot and retry.' :
         error.code === 409 ? 'Room full or answer rejected. Ask your guide.' :
         error.code === 400 ? 'Use a microphone-only room. PCM music mode is not supported yet.' :
         'Could not connect. Check shared Wi-Fi and join again.');

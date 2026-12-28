@@ -445,9 +445,19 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
             Center(child: Container(color: Colors.white, padding: const EdgeInsets.all(8),
               child: QrImageView(data: host.invitation, size: 190.0))),
             Text(host.audioMode == RoomAudioMode.rtcAudio
-              ? 'Guests: scan the QR with your phone camera or open this link in a browser on the same Wi-Fi. No app required. Voice only.'
+              ? 'Scan QR or type the short address on the same Wi-Fi, then enter the PIN.'
               : 'Native test receiver only. Browser guests are not supported in PCM mode.'),
-            SelectableText(host.invitation),
+            if (host.audioMode == RoomAudioMode.rtcAudio) ...[
+              SelectableText(host.browserAddress, style: Theme.of(context).textTheme.headlineSmall),
+              SelectableText('PIN: ${host.browserPin}', style: Theme.of(context).textTheme.titleLarge),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: 'http://${host.browserAddress}'));
+                },
+                icon: const Icon(Icons.copy),
+                label: const Text('Copy short address')),
+            ] else
+              SelectableText(host.invitation),
             OutlinedButton.icon(
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: host.invitation));
@@ -455,7 +465,7 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
                   const SnackBar(content: Text('Invitation copied')));
               },
               icon: const Icon(Icons.copy),
-              label: const Text('Copy guest link')),
+              label: const Text('Copy full QR link')),
             if (_guideBackgroundActive)
               OutlinedButton.icon(
                 onPressed: () async {
