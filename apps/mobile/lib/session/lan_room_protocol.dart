@@ -9,6 +9,7 @@ import '../coordination/coordination_room.dart';
 import '../coordination/coordination_models.dart';
 import '../media/lan_signaling.dart';
 import 'room_authority.dart';
+import 'web_guest_page.dart';
 import '../visual/visual_room.dart';
 import '../visual/voice_priority.dart';
 import '../visual/still_media.dart';
@@ -356,9 +357,50 @@ class LanRoomServer {
     final response = request.response;
     response.headers.contentType = ContentType.json;
     response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+    response.headers.set('X-Content-Type-Options', 'nosniff');
+    response.headers.set('Referrer-Policy', 'no-referrer');
+    response.headers.set('Cross-Origin-Resource-Policy', 'same-origin');
     try {
+      // Bind control and web assets to the exact private IP, not a foreign
+      // hostname (including one resolving to this private IP).
+      if (request.headers.value(HttpHeaders.hostHeader) !=
+          '${invite.endpoint.host}:${invite.endpoint.port}') {
+        throw const RoomFault(403, 'host_not_allowed');
+      }
+      final origin = request.headers.value('origin');
+      if (origin != null && origin != invite.endpoint.origin) {
+        throw const RoomFault(403, 'origin_not_allowed');
+      }
       if (_closed) throw const RoomFault(410, 'room_ended');
       if (request.uri.hasQuery) throw const RoomFault(400, 'query_not_supported');
+      if (request.method == 'GET' &&
+          const {'/room', '/room.css', '/room.js'}.contains(request.uri.path)) {
+        if (audioMode != RoomAudioMode.rtcAudio) {
+          throw const RoomFault(409, 'browser_voice_only');
+        }
+        response.headers.set('Content-Security-Policy',
+          "default-src 'none'; script-src 'self'; style-src 'self'; "
+          "connect-src 'self'; media-src 'self' blob:; base-uri 'none'; "
+          "form-action 'none'; frame-ancestors 'none'");
+        response.headers.set('Permissions-Policy',
+          'microphone=(), camera=(), geolocation=()');
+        response.headers.set('X-Frame-Options', 'DENY');
+        switch (request.uri.path) {
+          case '/room':
+            response.headers.contentType = ContentType.html;
+            response.write(webGuestHtml);
+            break;
+          case '/room.css':
+            response.headers.contentType = ContentType('text', 'css', charset: 'utf-8');
+            response.write(webGuestCss);
+            break;
+          case '/room.js':
+            response.headers.contentType = ContentType('application', 'javascript', charset: 'utf-8');
+            response.write(webGuestJs);
+            break;
+        }
+        return;
+      }
       await _expire();
       final path = request.uri.pathSegments;
       Map<String, dynamic> result;

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tour_experience_studio/domain.dart';
+import 'package:tour_experience_studio/program/pcm_wire.dart';
 import 'package:tour_experience_studio/session/lan_room_protocol.dart';
 import 'package:tour_experience_studio/session/room_authority.dart';
 
@@ -61,6 +62,51 @@ void main() {
     final invite = RoomInvite.parse('http://192.168.1.4:8080/room#$token');
     expect(invite.endpoint.fragment, isEmpty);
     expect(invite.toString(), 'http://192.168.1.4:8080/room#$token');
+  });
+
+  test('browser assets are local, token-free and restricted to voice rooms', () async {
+    final server = await LanRoomServer.start(address: InternetAddress.loopbackIPv4,
+      authority: RoomAuthority(), media: FakeMedia(), onChange: () {}, allowLoopback: true);
+    final pcm = await LanRoomServer.start(address: InternetAddress.loopbackIPv4,
+      authority: RoomAuthority(), media: FakeMedia(), onChange: () {}, allowLoopback: true,
+      audioMode: RoomAudioMode.pcmProgram);
+    final http = HttpClient();
+    try {
+      for (final path in ['/room', '/room.css', '/room.js']) {
+        final req = await http.getUrl(server.invite.endpoint.replace(path: path));
+        final res = await req.close();
+        expect(res.statusCode, 200);
+        expect(res.headers.value('cache-control'), 'no-store');
+        expect(res.headers.value('content-security-policy'), contains("connect-src 'self'"));
+        expect(res.headers.value('permissions-policy'), contains('microphone=()'));
+        expect(res.headers.value('referrer-policy'), 'no-referrer');
+        final body = await utf8.decoder.bind(res).join();
+        expect(body, isNot(contains(server.invite.token)));
+        if (path == '/room') {
+          expect(res.headers.contentType?.mimeType, 'text/html');
+          expect(body, contains('/room.js'));
+        }
+      }
+      final badHost = await http.getUrl(server.invite.endpoint.replace(path: '/room'));
+      badHost.headers.set('host', 'foreign.invalid:${server.invite.endpoint.port}');
+      final badHostResponse = await badHost.close();
+      expect(badHostResponse.statusCode, 403);
+      await badHostResponse.drain<void>();
+      final badOrigin = await http.postUrl(server.invite.endpoint.replace(path: '/v1/join'));
+      badOrigin.headers.set('origin', 'http://foreign.invalid');
+      final badOriginResponse = await badOrigin.close();
+      expect(badOriginResponse.statusCode, 403);
+      await badOriginResponse.drain<void>();
+      expect(server.authority.guests, isEmpty);
+      final pcmRequest = await http.getUrl(pcm.invite.endpoint.replace(path: '/room'));
+      final pcmResponse = await pcmRequest.close();
+      expect(pcmResponse.statusCode, 409);
+      await pcmResponse.drain<void>();
+    } finally {
+      http.close(force: true);
+      await server.close();
+      await pcm.close();
+    }
   });
 
   test('multi-guest independent authorization, duplicate answer, leave and rejoin', () async {

@@ -1,5 +1,6 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:file_selector/file_selector.dart';
@@ -371,10 +372,20 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
             Text('Invite guests', style: Theme.of(context).textTheme.titleLarge),
             Center(child: Container(color: Colors.white, padding: const EdgeInsets.all(8),
               child: QrImageView(data: host.invitation, size: 190.0))),
-            const Text('Share the invitation only with intended guests. Camera scanning is not enabled yet.'),
+            Text(host.audioMode == RoomAudioMode.rtcAudio
+              ? 'Guests: scan the QR with your phone camera or open this link in a browser on the same Wi-Fi. No app required. Voice only.'
+              : 'Native test receiver only. Browser guests are not supported in PCM mode.'),
             SelectableText(host.invitation),
+            OutlinedButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: host.invitation));
+                if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Invitation copied')));
+              },
+              icon: const Icon(Icons.copy),
+              label: const Text('Copy guest link')),
             Text(host.audioMode == RoomAudioMode.pcmProgram
-              ? 'Guests must select experimental PCM before joining.' : 'Guests must use microphone-only voice mode.'),
+              ? 'Guests must select experimental PCM before joining.' : 'Browser guests and native test listeners use microphone-only voice mode.'),
             Text('Members: ${host.guests.length} / ${host.server.authority.capacity}'),
             for (final member in host.guests)
               ListTile(contentPadding: EdgeInsets.zero,

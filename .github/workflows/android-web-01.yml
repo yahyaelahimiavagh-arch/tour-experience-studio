@@ -1,0 +1,83 @@
+name: Android web 01 pilot
+on:
+  push:
+    branches: ['dev/web-01']
+    paths: ['.github/workflows/android-web-01.yml']
+permissions:
+  contents: read
+jobs:
+  android:
+    if: contains(github.event.head_commit.message, '[web-01]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.4'
+      - name: Browser receiver synthetic tests
+        run: node --test tests/web/guest_receiver.test.cjs
+      - name: Resolve and stage integrated pilot
+        run: |
+          set -eu
+          python3 scripts/check-source-release.py
+          (cd apps/mobile && flutter pub get)
+          python3 - <<'PY'
+          import os, runpy, pathlib
+          check = runpy.run_path('scripts/check-android-pilot-runner.py')
+          location = pathlib.Path(os.environ['RUNNER_TEMP']) / 'tes-pilot'
+          check['run_stage'](location)
+          PY
+      - name: Build Android debug APK with both local audio options
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP/tes-pilot/apps/mobile"
+          flutter build apk --debug --no-pub --target-platform android-arm64 --dart-define=TES_ENABLE_INTEGRATED_TOUR=true --dart-define=TES_ENABLE_PCM_PROGRAM=true
+      - name: Verify signature, manifest, Flutter and native audio
+        run: |
+          set -euo pipefail
+          mkdir -p pilot-out
+          cp "$RUNNER_TEMP/tes-pilot/apps/mobile/build/app/outputs/flutter-apk/app-debug.apk" pilot-out/TES-Web-01-arm64.apk
+          cd pilot-out
+          apk=TES-Web-01-arm64.apk
+          bt="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -1)"
+          "$bt" verify --verbose --print-certs "$apk"
+          "$(dirname "$bt")/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
+          cat "$RUNNER_TEMP/badging" | grep -E '^(package:|sdkVersion:|targetSdkVersion:|application-debuggable|launchable-activity:|uses-permission:|native-code:|application-label:)'
+          grep -q '^application-debuggable' "$RUNNER_TEMP/badging"
+          grep -q '^launchable-activity:' "$RUNNER_TEMP/badging"
+          for p in CAMERA RECORD_AUDIO INTERNET ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION; do
+            grep -q "android.permission.$p'" "$RUNNER_TEMP/badging"
+          done
+          if grep -Eq 'ACCESS_BACKGROUND_LOCATION|MANAGE_EXTERNAL_STORAGE' "$RUNNER_TEMP/badging"; then exit 1; fi
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('TES-Web-01-arm64.apk') as apk:
+              assert apk.testzip() is None
+              entries = set(apk.namelist())
+              for path in ['AndroidManifest.xml', 'classes.dex', 'assets/flutter_assets/kernel_blob.bin',
+                           'lib/arm64-v8a/libflutter.so', 'lib/arm64-v8a/libtes_program_audio.so']:
+                  assert path in entries, path
+              libs = [x for x in entries if x.startswith('lib/arm64-v8a/') and x.endswith('.so')]
+              print(sorted(libs))
+              # flutter_webrtc packages its WebRTC JNI engine as libjingle_peerconnection_so.so.
+              assert 'lib/arm64-v8a/libjingle_peerconnection_so.so' in entries, 'Missing ARM64 WebRTC JNI engine'
+              forbidden = sorted(x for x in entries if x.endswith(('.jks', '.keystore', '.pem', '.p12', '.key')))
+              assert not forbidden, f'Unexpected key-like archive entries: {forbidden}'
+          PY
+          sha256sum "$apk" | tee SHA256SUMS.txt
+          ls -lh "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TES-Web-01-arm64
+          path: pilot-out/
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 6
