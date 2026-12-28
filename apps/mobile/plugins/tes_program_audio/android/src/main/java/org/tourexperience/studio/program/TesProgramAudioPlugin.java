@@ -36,7 +36,7 @@ public final class TesProgramAudioPlugin implements FlutterPlugin, ActivityAware
   private static final int RATE = 48000, SAMPLES = 480, PCM_BYTES = 960, PACKET_BYTES = 968;
   private static final int MAX_HARDWARE_FRAMES = RATE / 4;
   private final Handler main = new Handler(Looper.getMainLooper());
-  private MethodChannel methods;
+  private MethodChannel methods, guideMethods;
   private EventChannel events;
   private EventChannel.EventSink sink;
   private Activity activity;
@@ -48,6 +48,23 @@ public final class TesProgramAudioPlugin implements FlutterPlugin, ActivityAware
   @Override public void onAttachedToEngine(FlutterPluginBinding binding) {
     context = binding.getApplicationContext();
     methods = new MethodChannel(binding.getBinaryMessenger(), "tes/program_audio");
+    guideMethods = new MethodChannel(binding.getBinaryMessenger(), "tes/guide_background");
+    guideMethods.setMethodCallHandler((call, result) -> {
+      try {
+        switch (call.method) {
+          case "prepare": result.success(GuideAudioService.prepare(activity)); return;
+          case "start":
+            GuideAudioService.start(activity, result, () -> {
+              if (guideMethods != null) guideMethods.invokeMethod("stopped", null);
+            });
+            return;
+          case "stop": GuideAudioService.stop(context, false); result.success(null); return;
+          default: result.notImplemented();
+        }
+      } catch (RuntimeException failure) {
+        result.error("guide_service_unavailable", "Guide notification unavailable", null);
+      }
+    });
     events = new EventChannel(binding.getBinaryMessenger(), "tes/program_frames");
     methods.setMethodCallHandler(this);
     events.setStreamHandler(this);
@@ -55,6 +72,9 @@ public final class TesProgramAudioPlugin implements FlutterPlugin, ActivityAware
   @Override public void onDetachedFromEngine(FlutterPluginBinding binding) {
     stopAll();
     sink = null;
+    GuideAudioService.stop(context, false);
+    guideMethods.setMethodCallHandler(null);
+    guideMethods = null;
     methods.setMethodCallHandler(null);
     events.setStreamHandler(null);
     detachActivity();
@@ -67,6 +87,7 @@ public final class TesProgramAudioPlugin implements FlutterPlugin, ActivityAware
     application.registerActivityLifecycleCallbacks(this);
   }
   private void detachActivity() {
+    GuideAudioService.stop(context, true);
     stopAll();
     if (application != null) application.unregisterActivityLifecycleCallbacks(this);
     application = null;
@@ -77,7 +98,7 @@ public final class TesProgramAudioPlugin implements FlutterPlugin, ActivityAware
   @Override public void onDetachedFromActivity() { detachActivity(); }
   @Override public void onActivityPaused(Activity a) { if (a == activity) stopAll(); }
   @Override public void onActivityStopped(Activity a) { if (a == activity) stopAll(); }
-  @Override public void onActivityDestroyed(Activity a) { if (a == activity) stopAll(); }
+  @Override public void onActivityDestroyed(Activity a) { if (a == activity) { GuideAudioService.stop(context, true); stopAll(); } }
   @Override public void onActivityCreated(Activity a, Bundle state) {}
   @Override public void onActivityStarted(Activity a) {}
   @Override public void onActivityResumed(Activity a) {}

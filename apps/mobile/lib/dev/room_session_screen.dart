@@ -21,6 +21,7 @@ import 'video_panel.dart';
 import 'coordination_panel.dart';
 import 'audio_diagnostics_panel.dart';
 import '../pilot/listener_gate.dart';
+import '../pilot/guide_background_audio.dart';
 import '../routes/route_manifest.dart';
 import '../routes/route_cue_preflight.dart';
 import '../routes/route_workspace.dart';
@@ -46,6 +47,11 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
   String? _cameraInvitation;
   bool _foreground = true, _closing = false, _disposed = false;
   final _startGate = PilotStartGate();
+  final _guideBackground = GuideBackgroundAudio();
+  bool _keepGuideAudio = true, _guideBackgroundActive = false;
+  Completer<void>? _resumeWaiter;
+  bool get _canKeepGuideAudio => Platform.isAndroid && widget.enableTour &&
+    _directorRole && _audioMode == RoomAudioMode.rtcAudio;
   LanRoomHost? _host;
   RouteManifest? _selectedRoute;
   RouteAudioPreflight? _routeCheck;
@@ -135,20 +141,45 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
     }
     final generation = _startGate.begin();
     bool allowed() => mounted && !_disposed && _startGate.allows(generation);
+    final keepAudio = _canKeepGuideAudio && _keepGuideAudio;
+    LanRoomHost? host;
+    bool adopted = false, serviceAttempted = false;
     setState(() { _busy = true; _message = null; });
     try {
+      // Notification permission is requested before microphone capture;
+      // the guide can explicitly retry or disable background audio.
+      if (keepAudio && !await _guideBackground.prepare()) {
+        if (mounted && !_disposed) setState(() => _message =
+          'Allow guide notifications, then tap Start again. You can disable background audio for foreground-only use.');
+        return;
+      }
+      if (!allowed()) return;
       final selection = _selectedRoute, workspace = _workspace;
       final route = selection == null ? null : await workspace!.routes.load(selection.id, selection.version);
       if (!allowed()) return;
-      final host = await LanRoomHost.start(address, onChange: _changed,
+      host = await LanRoomHost.start(address, onChange: _changed,
         enableVisual: widget.enableVisual, enableCoordination: widget.enableCoordination,
         route: route, routeAudio: route == null ? null : workspace!.audio, audioMode: _audioMode, stillAllowed: allowed);
-      if (!allowed()) { await host.close(); return; }
-      setState(() => _host = host);
+      if (!allowed()) return;
+      if (keepAudio) {
+        serviceAttempted = true;
+        await _guideBackground.start(() {
+          if (mounted && !_disposed) unawaited(_stop());
+        });
+        if (!allowed()) return;
+      }
+      setState(() { _host = host; _guideBackgroundActive = keepAudio; });
+      adopted = true;
     } on Object {
-      if (allowed()) setState(() => _message = 'Start failed. Check route revision, microphone permission, local network and selected audio mode. If Android requested permission, retry explicitly.');
+      if (allowed()) setState(() => _message = serviceAttempted
+        ? 'Background audio could not start. Check guide notifications or disable background audio and retry.'
+        : 'Start failed. Check route revision, microphone permission, local network and selected audio mode. If Android requested permission, retry explicitly.');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (!adopted) {
+        try { await host?.close(); } on Object { /* Unadopted room must be retired. */ }
+        if (serviceAttempted) await _guideBackground.stop();
+      }
+      if (mounted && !_disposed) setState(() => _busy = false);
     }
   }
 
@@ -215,13 +246,25 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
     if (selected == null || !mounted) return;
     if (await selected.length() > maxStillInputBytes) throw const FormatException('Image exceeds input size');
     final image = await normalizeStill(await readBoundedStill(selected.openRead()), rightsConfirmed: true);
-    if (!mounted || !_foreground || _host?.visual != visual) return;
+    // The Android picker may deliver its result just before Flutter's
+    // resumed notification. Apply only to the original live room.
+    if (mounted && !_disposed && !_foreground && _host?.visual == visual) {
+      final waiter = _resumeWaiter ??= Completer<void>();
+      try { await waiter.future.timeout(const Duration(seconds: 3)); }
+      on TimeoutException { /* Never publish while in background. */ }
+      finally { if (_resumeWaiter == waiter) _resumeWaiter = null; }
+    }
+    if (!mounted || _disposed || !_foreground || _host?.visual != visual) return;
     visual.selectStill(image);
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
+    if (_foreground) {
+      final waiter = _resumeWaiter;
+      if (waiter != null && !waiter.isCompleted) waiter.complete();
+    }
     final background = state == AppLifecycleState.paused || state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached;
     _startGate.foreground(_foreground, invalidate: background);
@@ -229,11 +272,14 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
     if (assistant != null) assistant.setForeground(_foreground, permissionDialogPossible: state == AppLifecycleState.inactive);
     _guest?.coordinationForeground(_foreground);
     _host?.tour?.foreground(_foreground, inactive: state == AppLifecycleState.inactive);
-    if (background) {
-      // Stop all sources on real background. The pilot does not have a
-      // native foreground audio service; a fresh manual session is required.
+    final keepRoom = preserveGuideRoom(state: state, serviceReady: _guideBackgroundActive,
+      voiceRoomActive: _host?.audioMode == RoomAudioMode.rtcAudio);
+    if (background && !keepRoom) {
+      // Native guest, PCM and non-service guide sessions remain foreground-only.
       unawaited(_stop(background: true));
     } else if (!_foreground) {
+      // Only voice stays live with the notification. No camera, still or
+      // location authorization is automatically restored on return.
       final coordination = _host?.coordination;
       if (coordination != null && coordination.locationAllowed) coordination.setLocationAllowed(false);
       final guest = _guest;
@@ -248,6 +294,10 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
     if (_closing) return;
     _closing = true;
     final host = _host, guest = _guest, assistant = _assistant;
+    final hadGuideService = _guideBackgroundActive;
+    _guideBackgroundActive = false;
+    final waiter = _resumeWaiter;
+    if (waiter != null && !waiter.isCompleted) waiter.complete();
     _host = null; _guest = null; _assistant = null; _cameraInvitation = null;
     if (mounted && !_disposed) setState(() => _message = background
       ? 'Session ended on background. Restart explicitly.' : 'Session stopped.');
@@ -255,7 +305,8 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
     // never delays muting the guide.
     Future<void> safe(Future<void>? operation) async { try { await operation; } catch (_) {} }
     try {
-      await Future.wait<void>([safe(host?.close()), safe(guest?.close()), safe(assistant?.close())]);
+      await Future.wait<void>([safe(host?.close()), safe(guest?.close()), safe(assistant?.close()),
+        if (hadGuideService) safe(_guideBackground.stop())]);
     } finally {
       _closing = false;
       _changed();
@@ -267,6 +318,10 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
     _disposed = true;
     _startGate.dispose();
     WidgetsBinding.instance.removeObserver(this);
+    final waiter = _resumeWaiter;
+    if (waiter != null && !waiter.isCompleted) waiter.complete();
+    if (_guideBackgroundActive) unawaited(_guideBackground.stop());
+    _guideBackgroundActive = false;
     final host = _host;
     final guest = _guest;
     final assistant = _assistant;
@@ -348,6 +403,12 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
                     _address.text = address;
                   }),
               ]),
+            if (_canKeepGuideAudio)
+              SwitchListTile(contentPadding: EdgeInsets.zero,
+                title: const Text('Keep microphone active in other apps'),
+                subtitle: const Text('Allows live voice while opening Telegram or the photo picker. An ongoing notification can end the tour. Camera and location stop in background.'),
+                value: _keepGuideAudio,
+                onChanged: _busy || _closing ? null : (value) => setState(() => _keepGuideAudio = value)),
             FilledButton(onPressed: _busy || _closing ? null : _start,
               child: Text(_audioMode == RoomAudioMode.pcmProgram ? 'Start guide program' : 'Start guide microphone')),
             ],
@@ -370,6 +431,8 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
           if (host != null) ...[
             const SizedBox(height: 16),
             Text('Invite guests', style: Theme.of(context).textTheme.titleLarge),
+            if (_guideBackgroundActive)
+              const Text('Live guide notification active · room stays open while switching apps.'),
             Center(child: Container(color: Colors.white, padding: const EdgeInsets.all(8),
               child: QrImageView(data: host.invitation, size: 190.0))),
             Text(host.audioMode == RoomAudioMode.rtcAudio
