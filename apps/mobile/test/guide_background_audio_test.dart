@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tour_experience_studio/pilot/guide_background_audio.dart';
 
 void main() {
-  test('temporary background preserves only active RTC guide with service', () {
+  test('temporary background preserves only an active guide with explicit service', () {
     for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden,
         AppLifecycleState.paused, AppLifecycleState.resumed]) {
       expect(preserveGuideRoom(state: state, serviceReady: true, voiceRoomActive: true), isTrue);

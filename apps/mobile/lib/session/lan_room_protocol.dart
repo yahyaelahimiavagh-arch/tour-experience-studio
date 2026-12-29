@@ -437,11 +437,16 @@ class LanRoomServer {
   // Coalesce 10 ms packets into a bounded live queue, never unbounded history.
   Future<void> _streamBrowserAudio(HttpRequest request, String id) async {
     final token = _bearer(request);
-    authority.heartbeat(id, token);
-    if (!supportsBrowserPcm || !_directMembers.contains(id) ||
-        _directStreams.containsKey(id)) throw const RoomFault(409, 'stream_unavailable');
-    authority.beginAnswer(id, token);
-    if (!authority.completeAnswer(id)) throw const RoomFault(410, 'member_expired');
+    final member = authority.heartbeat(id, token);
+    if (!supportsBrowserPcm || !_directMembers.contains(id)) {
+      throw const RoomFault(409, 'stream_unavailable');
+    }
+    // Reopen the existing authenticated direct membership. A transport loss
+    // does not allocate a new slot or renew a retired/expired membership.
+    if (!member.answered) {
+      authority.beginAnswer(id, token);
+      if (!authority.completeAnswer(id)) throw const RoomFault(410, 'member_expired');
+    }
     final source = media as BrowserPcmSource;
     final response = request.response;
     final finished = Completer<void>();
@@ -450,7 +455,11 @@ class LanRoomServer {
     final queued = <Uint8List>[];
     var busy = true;
     void finish() { if (!finished.isCompleted) finished.complete(); }
+    final previous = _directStreams[id];
     _directStreams[id] = finish;
+    previous?.call();
+    authority.setConnection(id, ConnectionStatus.connecting);
+    _onChange();
     try {
       response.headers.contentType = ContentType.binary;
       response.bufferOutput = false;
@@ -458,7 +467,8 @@ class LanRoomServer {
       response.add(const [0x54, 0x45, 0x53, 0x50]);
       unawaited(response.done.then<void>((_) => finish(), onError: (Object _, StackTrace __) => finish()));
       await response.flush().timeout(const Duration(seconds: 2));
-      if (finished.isCompleted || !authority.contains(id)) return;
+      if (finished.isCompleted || !authority.contains(id) ||
+          _directStreams[id] != finish) return;
       authority.setConnection(id, ConnectionStatus.connected);
       _onChange();
       busy = false;
@@ -492,8 +502,18 @@ class LanRoomServer {
       sender?.cancel();
       queued.clear();
       await subscription?.cancel();
-      _directStreams.remove(id);
-      await _remove(id);
+      // A superseded response may finish after the new one starts. It must
+      // never disconnect that new response or release its membership.
+      if (_directStreams[id] == finish) {
+        _directStreams.remove(id);
+        if (authority.contains(id)) {
+          authority.setConnection(id, ConnectionStatus.reconnecting);
+          coordination?.disconnect(id);
+          final extension = visual;
+          if (extension != null) unawaited(extension.removeGuest(id));
+          _onChange();
+        }
+      }
     }
   }
 

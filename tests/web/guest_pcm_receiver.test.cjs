@@ -9,8 +9,9 @@ const id = c=>c.repeat(32);
 const packet=seq=>{const data=new Uint8Array(968);const v=new DataView(data.buffer);
   v.setUint32(0,0x54455331);v.setUint32(4,seq);v.setInt16(8,16384,true);return data;};
 function harness(){
-  const elements={},calls=[],scheduled=[],timers=new Map(),queue=[];
-  let waiter, n=0, context, aborted=false;
+  const elements={},calls=[],scheduled=[],timers=new Map(),streams=[];
+  let n=0, context, aborted=false, audioFailure=0, statusFailure=0, now=10000;
+  let statusData={sessionId:id('c'),answered:true,connection:'connected',hostMuted:false};
   for(const name of ['join','leave','mute','play','pin','pinLabel','status','diagnostics','metrics','speakerTest','volume','volumeLabel']){
     elements[name]={hidden:false,listeners:{},value:name==='pin'?'123456':name==='volume'?'100':'',
       addEventListener(type,fn){this.listeners[type]=fn;}};
@@ -26,13 +27,21 @@ function harness(){
     createBufferSource(){return {connect(){},start(t){scheduled.push({t,value:this.buffer.data[0],node:this});},
       stop(){this.stopped=true;}};}
   }
-  const send=(value)=>{if(waiter){const w=waiter;waiter=null;w({value,done:false});}else queue.push(value);};
-  const reader={read(){return queue.length?Promise.resolve({value:queue.shift(),done:false}):new Promise(resolve=>{waiter=resolve;});},
-    cancel(){if(waiter){waiter({done:true});waiter=null;}return Promise.resolve();}};
+  function makeReader(){
+    const queue=[];let waiter,ended=false;
+    return {
+      send(value){if(ended)return;if(waiter){const w=waiter;waiter=null;w({value,done:false});}else queue.push(value);},
+      read(){return ended?Promise.resolve({done:true}):queue.length?Promise.resolve({value:queue.shift(),done:false}):
+        new Promise(resolve=>{waiter=resolve;});},
+      cancel(){ended=true;queue.length=0;if(waiter){waiter({done:true});waiter=null;}return Promise.resolve();}
+    };
+  }
+  const send=value=>streams.at(-1).send(value);
+  const end=()=>streams.at(-1).cancel();
   const reply=data=>({ok:true,json:async()=>data});
   const win={AudioContext:AC,addEventListener(){}};
   vm.runInNewContext(source,{document:{getElementById:id=>elements[id]},window:win,
-    location:{hash:''},history:{replaceState(){}},AbortController,Date,Uint8Array,DataView,Set,Float32Array,
+    location:{hash:''},history:{replaceState(){}},AbortController,Date:{now:()=>now},Uint8Array,DataView,Set,Float32Array,
     setTimeout(fn,ms){timers.set(++n,{fn,ms});return n;},clearTimeout(i){timers.delete(i);},
     fetch:async(url,opts)=>{
       calls.push({url,opts});
@@ -42,15 +51,22 @@ function harness(){
         return reply({version:1,transport:'httpPcm',memberId:id('a'),memberToken:id('b'),sessionId:id('c')});
       }
       assert.equal(opts.headers.Authorization,'Bearer '+id('b'));
-      if(url.endsWith('/audio')){opts.signal.addEventListener('abort',()=>{aborted=true;void reader.cancel();});
-        return {ok:true,body:{getReader:()=>reader}};}
-      if(url.endsWith('/status'))return reply({sessionId:id('c'),answered:true,connection:'connected',hostMuted:false});
+      if(url.endsWith('/audio')){
+        if(audioFailure)return {ok:false,status:audioFailure};
+        const reader=makeReader();streams.push(reader);
+        opts.signal.addEventListener('abort',()=>{aborted=true;void reader.cancel();});
+        return {ok:true,body:{getReader:()=>reader}};
+      }
+      if(url.endsWith('/status'))return statusFailure?{ok:false,status:statusFailure}:reply(statusData);
       if(url.endsWith('/leave'))return reply({left:true});
       throw Error('unexpected');
     }});
   const tick=(ms)=>{const entry=[...timers].find(([,v])=>v.ms===ms);
-    assert.ok(entry,'scheduled timer '+ms);timers.delete(entry[0]);entry[1].fn();};
-  return {elements,calls,scheduled,send,tick,get context(){return context;},get aborted(){return aborted;}};
+    assert.ok(entry,'scheduled timer '+ms);timers.delete(entry[0]);now+=ms;entry[1].fn();};
+  return {elements,calls,scheduled,send,end,tick,
+    setAudioFailure(code){audioFailure=code;},setStatusFailure(code){statusFailure=code;},
+    setStatus(value){statusData=value;},hasTimer(ms){return [...timers.values()].some(t=>t.ms===ms);},
+    get context(){return context;},get aborted(){return aborted;}};
 }
 const settle=()=>new Promise(setImmediate);
 test('direct PCM uses authenticated HTTP, handles split header/packet, plays only after authority',async()=>{
@@ -113,4 +129,58 @@ test('opt-in local test beep works without network or guest audio',async()=>{
   await h.elements.speakerTest.listeners.click();
   assert.equal(h.calls.length,0);
   assert.equal(h.context.state,'closed');
+});
+
+const header=Uint8Array.from([0x54,0x45,0x53,0x50]);
+const block=first=>{const data=new Uint8Array(24*968);for(let i=0;i<24;i++)data.set(packet(first+i),i*968);return data;};
+test('transport loss reopens the same member with identical credentials; mute persists',async()=>{
+  const h=harness();h.elements.join.listeners.click();await settle();
+  h.send(header);await settle();h.send(block(0));await settle();h.tick(20);
+  const before=h.scheduled.length;assert.ok(before>0);
+  h.elements.mute.listeners.click();await h.end();await settle();
+  assert.match(h.elements.status.textContent,/reconnecting/);
+  h.tick(1000);await settle();
+  const audio=h.calls.filter(c=>c.url.endsWith('/audio'));
+  assert.equal(audio.length,2);assert.equal(audio[0].url,audio[1].url);
+  assert.equal(audio[0].opts.headers.Authorization,audio[1].opts.headers.Authorization);
+  assert.equal(h.calls.filter(c=>c.url==='/v1/join').length,1);
+  assert.equal(h.calls.filter(c=>c.url.endsWith('/leave')).length,0);
+  h.send(header);await settle();h.send(block(24));await settle();h.tick(20);
+  assert.equal(h.scheduled.length,before);
+  h.elements.mute.listeners.click();h.send(block(48));await settle();h.tick(20);
+  assert.ok(h.scheduled.length>before);
+  h.elements.leave.listeners.click();await settle();
+  assert.equal(h.context.state,'closed');
+});
+test('header timeout retries once, explicit leave cancels recovery',async()=>{
+  const h=harness();h.elements.join.listeners.click();await settle();
+  h.tick(6000);await settle();assert.match(h.elements.status.textContent,/reconnecting/);
+  h.elements.leave.listeners.click();await settle();
+  assert.equal(h.hasTimer(1000),false);
+  assert.equal(h.calls.filter(c=>c.url.endsWith('/audio')).length,1);
+  assert.equal(h.context.state,'closed');
+});
+test('expired membership does not silently join another session',async()=>{
+  const h=harness();h.elements.join.listeners.click();await settle();
+  h.send(header);await settle();await h.end();await settle();
+  h.setAudioFailure(410);h.tick(1000);await settle();
+  assert.match(h.elements.status.textContent,/membership expired/);
+  assert.equal(h.calls.filter(c=>c.url==='/v1/join').length,1);
+  assert.equal(h.context.state,'closed');
+});
+test('network retries are bounded without duplicate join',async()=>{
+  const h=harness();h.elements.join.listeners.click();await settle();
+  await h.end();await settle();h.setAudioFailure(503);
+  for(const ms of [1000,2000,4000,5000]){h.tick(ms);await settle();}
+  assert.match(h.elements.status.textContent,/Could not reconnect/);
+  assert.equal(h.calls.filter(c=>c.url==='/v1/join').length,1);
+  assert.equal(h.calls.filter(c=>c.url.endsWith('/audio')).length,5);
+  assert.equal(h.context.state,'closed');
+});
+test('changed session identity fails closed',async()=>{
+  const h=harness();h.elements.join.listeners.click();await settle();
+  h.setStatus({sessionId:id('d'),answered:true,connection:'connected',hostMuted:false});
+  h.send(header);await settle();
+  assert.equal(h.context.state,'closed');
+  assert.equal(h.calls.filter(c=>c.url==='/v1/join').length,1);
 });

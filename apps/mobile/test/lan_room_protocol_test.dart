@@ -187,10 +187,11 @@ void main() {
       expect(stream.statusCode, 200);
       final received = BytesBuilder();
       final enough = Completer<void>();
+      final oldDone = Completer<void>();
       final sub = stream.listen((data) {
         received.add(data);
         if (received.length >= 4 + 8 * pcmPacketBytes && !enough.isCompleted) enough.complete();
-      });
+      }, onDone: oldDone.complete);
       await media.listening.future.timeout(const Duration(seconds: 3));
       // A burst must retain the entire sequence, not discard blocks while
       // the previous TCP flush is outstanding.
@@ -206,9 +207,41 @@ void main() {
           4 + i * pcmPacketBytes, 4 + (i + 1) * pcmPacketBytes)).sequence, 92 + i);
       }
       expect(server.authority.guests.single.connection, ConnectionStatus.connected);
+
+      // An authenticated reconnect replaces an outstanding transport without
+      // allocating a fresh member. Old cleanup must not retire the new stream.
+      final reopened = await http.getUrl(server.invite.endpoint.replace(path: path));
+      reopened.headers.set('authorization', 'Bearer $token');
+      final replacement = await reopened.close().timeout(const Duration(seconds: 3));
+      expect(replacement.statusCode, 200);
+      final newBytes = BytesBuilder();
+      final next = Completer<void>();
+      final newSub = replacement.listen((data) {
+        newBytes.add(data);
+        if (newBytes.length >= 4 + pcmPacketBytes && !next.isCompleted) next.complete();
+      });
+      await oldDone.future.timeout(const Duration(seconds: 3));
+      // Wait for the local server to finish installing the replacement.
+      for (var i = 0; i < 50 && server.authority.guests.single.connection != ConnectionStatus.connected; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(server.authority.guests.single.id, id);
+      expect(server.authority.guests.single.connection, ConnectionStatus.connected);
+      media.frames.add(PcmPacket(100, Uint8List(pcmBytes)).encode());
+      await next.future.timeout(const Duration(seconds: 3));
+      final fresh = newBytes.takeBytes();
+      expect(fresh.sublist(0, 4), [0x54, 0x45, 0x53, 0x50]);
+      expect(PcmPacket.decode(Uint8List.sublistView(fresh, 4)).sequence, 100);
       expect(await rawPost(server.invite.endpoint, '/v1/members/$id/leave', token, {}), 200);
       await sub.cancel();
+      await newSub.cancel();
       expect(server.authority.guests, isEmpty);
+
+      final afterLeave = await http.getUrl(server.invite.endpoint.replace(path: path));
+      afterLeave.headers.set('authorization', 'Bearer $token');
+      final retired = await afterLeave.close();
+      expect(retired.statusCode, 401);
+      await retired.drain<void>();
     } finally {
       http.close(force: true);
       await server.close();

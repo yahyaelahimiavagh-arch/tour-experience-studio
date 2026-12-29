@@ -48,7 +48,8 @@ const webGuestPcmJs = r'''
   function stop(s,message){
     if(active!==s)return;
     active=null; s.authorized=false;
-    clearTimeout(s.poll); clearTimeout(s.openTimer); clearTimeout(s.pumpTimer);
+    ++s.generation;
+    clearTimeout(s.poll); clearTimeout(s.openTimer); clearTimeout(s.pumpTimer); clearTimeout(s.retryTimer);
     s.controller?.abort(); resetAudio(s);
     if(s.context)void s.context.close().catch(()=>{});
     release(s);
@@ -144,58 +145,105 @@ const webGuestPcmJs = r'''
     }
     s.pending=bytes.slice(at);
   }
-  async function heartbeat(s){
-    if(active!==s)return;
+  const current=(s,generation)=>active===s && s.generation===generation;
+  const terminal=e=>[401,403,404,410].includes(e.code) ||
+    ['invalid_stream','invalid_packet','invalid_status'].includes(e.message);
+  const recoveryDelays=[1000,2000,4000,5000];
+  function updateMetrics(s){
+    metrics.textContent='Direct TCP · PCM packets: '+s.received+' · scheduled: '+s.scheduled+
+      ' · signal peak: '+s.peak+'/32768 · dropped: '+s.dropped+' · missing: '+s.missing+
+      ' · rebuffer: '+s.rebuffers+' · queue: '+(s.queue.length*10)+' ms · output: '+s.context.state+
+      ' · reconnects: '+s.reconnects;
+  }
+  function recover(s,generation,error){
+    if(!current(s,generation))return;
+    if(terminal(error)){
+      stop(s,'Tour ended or membership expired. Ask your guide for the current PIN.');return;
+    }
+    // Only the authenticated audio response is reopened. Never automatically
+    // join a different room, allocate a second slot, or replay queued audio.
+    ++s.generation;
+    clearTimeout(s.poll);clearTimeout(s.openTimer);clearTimeout(s.retryTimer);
+    s.controller?.abort();
+    s.authorized=false;s.header=false;s.pending=new Uint8Array(0);
+    s.connectedSince=null;s.failures=0;resetAudio(s);
+    if(s.retryCount>=recoveryDelays.length){
+      stop(s,'Could not reconnect. Check the guide’s Wi-Fi and join again.');return;
+    }
+    const delay=recoveryDelays[s.retryCount++];
+    s.reconnects++;mute.hidden=false;diagnostics.hidden=false;play.hidden=true;
+    updateMetrics(s);
+    say('Connection interrupted · reconnecting ('+s.retryCount+'/'+recoveryDelays.length+')…');
+    s.retryTimer=setTimeout(()=>{if(active===s)void readStream(s);},delay);
+  }
+  async function heartbeat(s,generation){
+    if(!current(s,generation))return;
     try{
-      const r=await request(memberPath(s,'status'),s.token,'GET');
-      if(active!==s)return;
+      const r=await request(memberPath(s,'status'),s.token,'GET',undefined,4000);
+      if(!current(s,generation))return;
       if(r.sessionId!==s.sessionId || typeof r.hostMuted!=='boolean')throw Error('invalid_status');
-      s.failures=0;s.hostMuted=r.hostMuted;
+      s.failures=0;
+      const wasMuted=s.hostMuted;
+      s.hostMuted=r.hostMuted;
+      if(wasMuted && !s.hostMuted)s.lastFrame=Date.now();
       const allowed=r.answered===true && r.connection==='connected' && s.header;
       if(!allowed || s.hostMuted)resetAudio(s);
       s.authorized=allowed;
-      mute.hidden=!allowed; diagnostics.hidden=!allowed;
+      mute.hidden=false; diagnostics.hidden=false;
       play.hidden=!allowed || s.context.state==='running';
-      metrics.textContent='Direct TCP · PCM packets: '+s.received+' · scheduled: '+s.scheduled+
-        ' · signal peak: '+s.peak+'/32768 · dropped: '+s.dropped+' · missing: '+s.missing+
-        ' · rebuffer: '+s.rebuffers+' · queue: '+(s.queue.length*10)+' ms · output: '+s.context.state;
-      s.peak=0;
+      updateMetrics(s);s.peak=0;
       if(allowed){
         if(!s.hostMuted && Date.now()-s.lastFrame>6000){
-          stop(s,'Connected, but no microphone frames arrived. Keep Guide studio open and restart the tour.');return;
+          recover(s,generation,Error('audio_stalled'));return;
         }
+        if(s.connectedSince===null)s.connectedSince=Date.now();
+        // Only a sustained verified stream restores the retry budget.
+        if(Date.now()-s.connectedSince>=10000)s.retryCount=0;
         say(s.hostMuted?'The guide has muted the microphone.':s.localMuted?'Your audio is muted.':
           s.context.state!=='running'?'Connected · tap Play audio.':
           s.nextTime?'Connected · direct hotspot audio.':'Connected · buffering microphone audio…');
-      }else say('Opening direct audio stream…');
-    }catch(e){
-      if(active!==s)return;
-      s.authorized=false;resetAudio(s);
-      if([401,403,404,410].includes(e.code)||++s.failures>=2){
-        stop(s,'Local connection ended. Check the guide’s hotspot and join again.');return;
+      }else{
+        s.connectedSince=null;
+        if(Date.now()-s.openedAt>6000){recover(s,generation,Error('stream_not_ready'));return;}
+        say('Opening direct audio stream…');
       }
+    }catch(e){
+      if(!current(s,generation))return;
+      s.authorized=false;s.connectedSince=null;resetAudio(s);
+      if(terminal(e)||++s.failures>=2){recover(s,generation,e);return;}
       say('Checking the guide’s local connection…');
     }
-    if(active===s)s.poll=setTimeout(()=>heartbeat(s),1000);
+    if(current(s,generation))s.poll=setTimeout(()=>heartbeat(s,generation),1000);
   }
   async function readStream(s){
-    s.controller=new AbortController();
-    s.openTimer=setTimeout(()=>s.controller.abort(),8000);
-    const r=await fetch(memberPath(s,'audio'),{method:'GET',headers:{Authorization:'Bearer '+s.token},
-      credentials:'omit',cache:'no-store',redirect:'error',signal:s.controller.signal});
-    clearTimeout(s.openTimer);
-    if(!r.ok || !r.body)throw Error('stream_unavailable');
     if(active!==s)return;
-    const reader=r.body.getReader();
+    const generation=++s.generation;
+    const controller=new AbortController();
+    s.controller=controller;s.header=false;s.pending=new Uint8Array(0);
+    s.openedAt=Date.now();s.connectedSince=null;s.failures=0;
+    let reader;
+    // Keep deadline active until the binary stream header is validated, not
+    // merely until HTTP response headers arrive.
+    s.openTimer=setTimeout(()=>recover(s,generation,Error('stream_timeout')),6000);
     try{
-      while(active===s){
+      const r=await fetch(memberPath(s,'audio'),{method:'GET',headers:{Authorization:'Bearer '+s.token},
+        credentials:'omit',cache:'no-store',redirect:'error',signal:controller.signal});
+      if(!current(s,generation))return;
+      if(!r.ok || !r.body){const e=Error('stream_unavailable');e.code=r.status;throw e;}
+      reader=r.body.getReader();
+      while(current(s,generation)){
         const {value,done}=await reader.read();
+        if(!current(s,generation))break;
         if(done)throw Error('stream_ended');
         const hadHeader=s.header;
         consume(s,value);
-        if(s.header && !hadHeader)void heartbeat(s);
+        if(s.header && !hadHeader){clearTimeout(s.openTimer);void heartbeat(s,generation);}
       }
-    }finally{try{await reader.cancel();}catch(_){}}
+    }catch(e){
+      if(current(s,generation))recover(s,generation,e);
+    }finally{
+      try{await reader?.cancel();}catch(_){}
+    }
   }
   async function start(){
     if(active||!allowed())return;
@@ -207,7 +255,7 @@ const webGuestPcmJs = r'''
     const s={context,gain,nodes:new Set(),pending:new Uint8Array(0),nextTime:0,
       queue:[],lastSeq:null,lastSample:0,peak:0,scheduled:0,missing:0,rebuffers:0,
       header:false,authorized:false,hostMuted:false,localMuted:false,received:0,
-      dropped:0,failures:0,lastFrame:Date.now()};
+      dropped:0,failures:0,lastFrame:Date.now(),generation:0,retryCount:0,reconnects:0,connectedSince:null};
     active=s;pump(s);join.hidden=pinLabel.hidden=true;leave.hidden=false;
     mute.textContent='Mute my audio';
     say('Joining guide · direct hotspot mode…');
@@ -219,7 +267,7 @@ const webGuestPcmJs = r'''
       if(r.version!==1||r.transport!=='httpPcm'||!isToken(r.sessionId)||!s.memberId)throw Error('invalid_join');
       s.sessionId=r.sessionId;
       say('Guide found · opening direct audio stream…');
-      await readStream(s);
+      void readStream(s);
     }catch(e){
       if(active!==s)return;
       stop(s,e.code===401?'Incorrect PIN or expired QR.':e.code===429?'Too many PIN attempts. Try again later.':
@@ -230,7 +278,7 @@ const webGuestPcmJs = r'''
   join.addEventListener('click',()=>{void start();});
   leave.addEventListener('click',()=>{if(active)stop(active,'You left the tour.');});
   mute.addEventListener('click',()=>{
-    const s=active;if(!s||!s.authorized)return;
+    const s=active;if(!s||!s.memberId)return;
     s.localMuted=!s.localMuted;resetAudio(s);
     mute.textContent=s.localMuted?'Resume my audio':'Mute my audio';
   });

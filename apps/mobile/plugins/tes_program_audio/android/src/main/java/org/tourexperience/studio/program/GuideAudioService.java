@@ -15,6 +15,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import io.flutter.plugin.common.MethodChannel;
 
 /** A foreground lifetime holder for an already explicitly started guide.
@@ -29,6 +30,7 @@ public final class GuideAudioService extends Service {
   private static long next;
   private static Ticket current;
   private Ticket owned;
+  private PowerManager.WakeLock guideWakeLock;
   private static final class Ticket {
     final long id = ++next;
     final Runnable ended;
@@ -119,9 +121,18 @@ public final class GuideAudioService extends Service {
       } else {
         startForeground(NOTIFICATION, note);
       }
+      // Keep the active guide's process able to deliver microphone frames
+      // while the display is off. This is scoped to the explicit foreground
+      // microphone service; no screen lock, auto-restart or background capture.
+      PowerManager power = getSystemService(PowerManager.class);
+      if (power == null) throw new IllegalStateException("Power manager unavailable");
+      guideWakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "TES:LiveGuide");
+      guideWakeLock.setReferenceCounted(false);
+      guideWakeLock.acquire();
       ticket.ready = true;
       if (ticket.result != null) { ticket.result.success(true); ticket.result = null; }
     } catch (RuntimeException failure) {
+      releaseGuideWakeLock();
       ticket.error(); current = null; stopSelf(startId);
     }
     return START_NOT_STICKY;
@@ -150,7 +161,14 @@ public final class GuideAudioService extends Service {
   }
 
   @Override public void onTaskRemoved(Intent rootIntent) { stop(this, true); }
+  private void releaseGuideWakeLock() {
+    if (guideWakeLock != null) {
+      if (guideWakeLock.isHeld()) guideWakeLock.release();
+      guideWakeLock = null;
+    }
+  }
   @Override public void onDestroy() {
+    releaseGuideWakeLock();
     if (owned != null && current == owned) {
       final Ticket ended = owned;
       current = null;
