@@ -43,7 +43,8 @@ class _ProgramPeer {
 /// Media travels over a data-only DTLS/SCTP peer. Guests publish no data.
 /// One pending send per guest; congestion drops frames, never buffers history.
 class PcmRoomHostMedia implements TourRoomMedia, BrowserPcmSource {
-  PcmRoomHostMedia._(this._canSend, this._onChange);
+  PcmRoomHostMedia._(this._canSend, this._onChange, this.microphoneOnly);
+  final bool microphoneOnly;
   final bool Function(String) _canSend;
   final void Function() _onChange;
   final _now = pcmMonotonicClock();
@@ -56,15 +57,17 @@ class PcmRoomHostMedia implements TourRoomMedia, BrowserPcmSource {
   Stream<Uint8List> get browserPcmFrames => _browserFrames.stream;
   bool _closed = false, _muted = false, _faulted = false;
   @override
-  TourProgramPort get program => _source;
+  TourProgramPort get program => microphoneOnly ? const UnboundTourProgramPort() : _source;
+  int captureFrames = 0, capturePeak = 0, _windowPeak = 0;
   bool get failed => _faulted;
   PcmSendSnapshot? sendSnapshot(String memberId) =>
     _peers[memberId]?.meter.snapshot(_now());
 
   static Future<PcmRoomHostMedia> capture({required bool Function(String) canSend,
-      required void Function() onFailure, required void Function() onChange}) async {
-    final media = PcmRoomHostMedia._(canSend, onChange);
-    media._source = NativePcmProgram(const ProgramPlatform(), onFrame: media._frame,
+      required void Function() onFailure, required void Function() onChange,
+      bool microphoneOnly = false}) async {
+    final media = PcmRoomHostMedia._(canSend, onChange, microphoneOnly);
+    media._source = NativePcmProgram(ProgramPlatform(microphoneOnly: microphoneOnly), onFrame: media._frame,
       onFailure: () {
         media._faulted = true;
         media.mute(true);
@@ -80,8 +83,12 @@ class PcmRoomHostMedia implements TourRoomMedia, BrowserPcmSource {
       });
     try {
       await media._source.start();
-      media._monitor = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (!media._closed && media._peers.isNotEmpty) media._onChange();
+      media._monitor = Timer.periodic(const Duration(milliseconds: 250), (_) {
+        if (!media._closed) {
+          media.capturePeak = media._windowPeak;
+          media._windowPeak = 0;
+          media._onChange();
+        }
       });
       return media;
     }
@@ -92,7 +99,14 @@ class PcmRoomHostMedia implements TourRoomMedia, BrowserPcmSource {
     !_faulted && member.answered && member.open && _peers[id] == member && _canSend(id);
 
   void _frame(PcmPacket packet) {
-    if (_closed || _faulted || _muted) return;
+    if (_closed || _faulted) return;
+    captureFrames++;
+    final samples = ByteData.sublistView(packet.pcm);
+    for (var offset = 0; offset < pcmBytes; offset += 2) {
+      final value = samples.getInt16(offset, Endian.little).abs();
+      if (value > _windowPeak) _windowPeak = value;
+    }
+    if (_muted) return;
     final binary = packet.encode();
     if (!_browserFrames.isClosed) _browserFrames.add(binary);
     final now = _now();

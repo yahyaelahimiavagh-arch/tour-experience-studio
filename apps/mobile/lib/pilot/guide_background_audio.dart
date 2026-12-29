@@ -1,8 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
-/// Only an explicitly started Android RTC guide service may preserve a room
-/// on background. Detach, guests and experimental PCM retain fail-closed policy.
+/// Only an explicitly started Android guide service may preserve a room
+/// on background. Detach, guests and guides without a ready service retain fail-closed policy.
 bool preserveGuideRoom({
   required AppLifecycleState state,
   required bool serviceReady,

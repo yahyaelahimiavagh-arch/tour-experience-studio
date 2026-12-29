@@ -11,14 +11,16 @@ const packet=seq=>{const data=new Uint8Array(968);const v=new DataView(data.buff
 function harness(){
   const elements={},calls=[],scheduled=[],timers=new Map(),queue=[];
   let waiter, n=0, context, aborted=false;
-  for(const name of ['join','leave','mute','play','pin','pinLabel','status','diagnostics','metrics']){
-    elements[name]={hidden:false,listeners:{},value:name==='pin'?'123456':'',
+  for(const name of ['join','leave','mute','play','pin','pinLabel','status','diagnostics','metrics','speakerTest','volume','volumeLabel']){
+    elements[name]={hidden:false,listeners:{},value:name==='pin'?'123456':name==='volume'?'100':'',
       addEventListener(type,fn){this.listeners[type]=fn;}};
   }
   class AC{
     constructor(){context=this;this.state='suspended';this.currentTime=1;this.destination={};}
     async resume(){this.state='running';}
     async close(){this.state='closed';}
+    createGain(){return {gain:{value:1,setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}};}
+    createOscillator(){return {frequency:{value:0},connect(){},start(){},stop(){this.onended?.();}};}
     createBuffer(channels,length,rate){assert.equal(channels,1);assert.equal(rate,48000);const data=new Float32Array(length);
       return {data,getChannelData:()=>data};}
     createBufferSource(){return {connect(){},start(t){scheduled.push({t,value:this.buffer.data[0],node:this});},
@@ -58,10 +60,12 @@ test('direct PCM uses authenticated HTTP, handles split header/packet, plays onl
   h.send(Uint8Array.from([0x53,0x50]));await settle();
   assert.ok(h.calls.some(c=>c.url.endsWith('/status')));
   const p=packet(20);h.send(p.subarray(0,100));await settle();assert.equal(h.scheduled.length,0);
-  h.send(p.subarray(100));await settle();assert.equal(h.scheduled.length,1);
+  h.send(p.subarray(100));await settle();assert.equal(h.scheduled.length,0);
+  for(let i=21;i<24;i++){h.send(packet(i));await settle();}
+  assert.equal(h.scheduled.length,1);
   assert.equal(h.scheduled[0].value,0.5);
   h.elements.mute.listeners.click();assert.equal(h.scheduled[0].node.stopped,true);
-  h.send(packet(21));await settle();assert.equal(h.scheduled.length,1);
+  h.send(packet(24));await settle();assert.equal(h.scheduled.length,1);
   h.elements.leave.listeners.click();await settle();
   assert.equal(h.aborted,true);assert.equal(h.context.state,'closed');
   assert.ok(h.calls.some(c=>c.url.endsWith('/leave')));
@@ -71,6 +75,14 @@ test('burst frames bounded to latest eight and schedule horizon',async()=>{
   h.send(Uint8Array.from([0x54,0x45,0x53,0x50]));await settle();
   const burst=new Uint8Array(968*40);
   for(let i=0;i<40;i++)burst.set(packet(i),968*i);
-  h.send(burst);await settle();assert.ok(h.scheduled.length<=8);
+  h.send(burst);await settle();assert.ok(h.scheduled.length<=2);
   h.elements.leave.listeners.click();await settle();
+});
+
+test('opt-in local test beep works without network or guest audio',async()=>{
+  const h=harness();
+  assert.equal(h.elements.speakerTest.hidden,false);
+  await h.elements.speakerTest.listeners.click();
+  assert.equal(h.calls.length,0);
+  assert.equal(h.context.state,'closed');
 });

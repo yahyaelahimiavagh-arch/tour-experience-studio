@@ -17,7 +17,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import io.flutter.plugin.common.MethodChannel;
 
-/** A foreground lifetime holder for an already explicitly started RTC guide.
+/** A foreground lifetime holder for an already explicitly started guide.
  * The actual microphone and room stay in Flutter/WebRTC, in this process.
  * No automatic restart, camera, location, recording or extra capture. */
 public final class GuideAudioService extends Service {
@@ -44,6 +44,9 @@ public final class GuideAudioService extends Service {
       }
     }
   }
+
+  /** Main-thread lifecycle check; only the explicitly active notification qualifies. */
+  static boolean isReady() { return current != null && current.ready && !current.cancelled; }
 
   static boolean prepare(Activity activity) {
     if (activity == null || !activity.hasWindowFocus()) return false;

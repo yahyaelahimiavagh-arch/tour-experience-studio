@@ -7,6 +7,7 @@ const webGuestPcmJs = r'''
   const join=el('join'), leave=el('leave'), mute=el('mute'), play=el('play');
   const pin=el('pin'), pinLabel=el('pinLabel'), status=el('status');
   const diagnostics=el('diagnostics'), metrics=el('metrics');
+  const speakerTest=el('speakerTest'), volume=el('volume'), volumeLabel=el('volumeLabel');
   const AC=window.AudioContext || window.webkitAudioContext;
   const isToken=value=>typeof value==='string' && /^[a-f0-9]{32}$/.test(value);
   const invite=location.hash.slice(1), hasInvite=isToken(invite);
@@ -16,6 +17,7 @@ const webGuestPcmJs = r'''
   const credential=()=>hasInvite?invite:pin.value.trim();
   const allowed=()=>!!AC && (hasInvite || /^[0-9]{6}$/.test(credential()));
   pinLabel.hidden=hasInvite || !AC;
+  speakerTest.hidden=!AC; volumeLabel.hidden=!AC;
   join.disabled=!allowed();
   pin.addEventListener('input',()=>{if(!active)join.disabled=!allowed();});
   say(!AC?'This browser does not support audio playback. Try Chrome.':
@@ -41,7 +43,7 @@ const webGuestPcmJs = r'''
   }
   function resetAudio(s){
     for(const node of s.nodes){try{node.stop();}catch(_){}}
-    s.nodes.clear(); s.nextTime=0;
+    s.nodes.clear(); s.nextTime=0; s.batchCount=0;
   }
   function stop(s,message){
     if(active!==s)return;
@@ -55,20 +57,26 @@ const webGuestPcmJs = r'''
     say(message);
   }
   function schedule(s,frame){
+    const view=new DataView(frame.buffer,frame.byteOffset,frame.byteLength);
+    let peak=0;
+    for(let i=0;i<480;i++)peak=Math.max(peak,Math.abs(view.getInt16(8+i*2,true)));
+    s.peak=Math.max(s.peak,peak);
     if(active!==s || !s.authorized || s.localMuted || s.hostMuted ||
        s.context.state!=='running')return;
+    // Batch four 10-ms blocks into one playback buffer. Avoid tiny
+    // independently scheduled nodes repeatedly underrunning the device.
+    for(let i=0;i<480;i++)s.batch[s.batchCount*480+i]=view.getInt16(8+i*2,true)/32768;
+    if(++s.batchCount<4)return;
+    s.batchCount=0;
     const now=s.context.currentTime;
-    // At most 180 ms scheduled ahead. Underflow restarts a short live buffer;
-    // accumulated network frames are dropped rather than replaying history.
-    if(s.nextTime>now+0.18){s.dropped++;return;}
-    if(s.nextTime<now+0.015)s.nextTime=now+0.055;
-    const buffer=s.context.createBuffer(1,480,48000);
-    const out=buffer.getChannelData(0), view=new DataView(frame.buffer,frame.byteOffset,frame.byteLength);
-    for(let i=0;i<480;i++)out[i]=view.getInt16(8+i*2,true)/32768;
+    if(s.nextTime>now+0.18){s.dropped+=4;return;}
+    if(s.nextTime<now+0.015)s.nextTime=now+0.060;
+    const buffer=s.context.createBuffer(1,1920,48000);
+    buffer.getChannelData(0).set(s.batch);
     const node=s.context.createBufferSource();
-    node.buffer=buffer;node.connect(s.context.destination);
+    node.buffer=buffer;node.connect(s.gain);
     s.nodes.add(node);node.onended=()=>s.nodes.delete(node);
-    node.start(s.nextTime);s.nextTime+=0.010;
+    node.start(s.nextTime);s.nextTime+=0.040;s.scheduled+=4;
   }
   function consume(s,chunk){
     // TCP can split or combine arbitrary packet boundaries.
@@ -103,7 +111,9 @@ const webGuestPcmJs = r'''
       s.authorized=allowed;
       mute.hidden=!allowed; diagnostics.hidden=!allowed;
       play.hidden=!allowed || s.context.state==='running';
-      metrics.textContent='Direct TCP · PCM packets: '+s.received+' · dropped locally: '+s.dropped;
+      metrics.textContent='Direct TCP · PCM packets: '+s.received+' · scheduled: '+s.scheduled+
+        ' · signal peak: '+s.peak+'/32768 · dropped: '+s.dropped+' · output: '+s.context.state;
+      s.peak=0;
       if(allowed){
         if(!s.hostMuted && Date.now()-s.lastFrame>6000){
           stop(s,'Connected, but no microphone frames arrived. Keep Guide studio open and restart the tour.');return;
@@ -145,9 +155,11 @@ const webGuestPcmJs = r'''
     if(active||!allowed())return;
     // Start Web Audio from the actual click, before asynchronous signaling.
     let context;
-    try {context=new AC();void context.resume().catch(()=>{});}
+    try {context=new AC({latencyHint:'interactive'});void context.resume().catch(()=>{});}
     catch(_){say('Browser audio could not start. Try Chrome.');return;}
-    const s={context,nodes:new Set(),pending:new Uint8Array(0),nextTime:0,
+    const gain=context.createGain();gain.gain.value=Number(volume.value)/100;gain.connect(context.destination);
+    const s={context,gain,nodes:new Set(),pending:new Uint8Array(0),nextTime:0,
+      batch:new Float32Array(1920),batchCount:0,peak:0,scheduled:0,
       header:false,authorized:false,hostMuted:false,localMuted:false,received:0,
       dropped:0,failures:0,lastFrame:Date.now()};
     active=s;join.hidden=pinLabel.hidden=true;leave.hidden=false;
@@ -177,6 +189,22 @@ const webGuestPcmJs = r'''
     mute.textContent=s.localMuted?'Resume my audio':'Mute my audio';
   });
   play.addEventListener('click',()=>{if(active)void active.context.resume().catch(()=>{});});
+  volume.addEventListener('input',()=>{if(active)active.gain.gain.value=Math.max(0,Math.min(2,Number(volume.value)/100));});
+  // Local, opt-in short non-musical test beep; no microphone/network access.
+  speakerTest.addEventListener('click',async()=>{
+    let context;
+    try{
+      context=active?.context || new AC({latencyHint:'interactive'});
+      const own=context!==active?.context;
+      await context.resume();
+      const oscillator=context.createOscillator(), gain=context.createGain(), t=context.currentTime;
+      oscillator.frequency.value=660;gain.gain.setValueAtTime(0.08,t);
+      gain.gain.exponentialRampToValueAtTime(0.001,t+0.20);
+      oscillator.connect(gain);gain.connect(context.destination);
+      oscillator.onended=()=>{if(own)void context.close().catch(()=>{});};
+      oscillator.start(t);oscillator.stop(t+0.22);
+    }catch(_){if(!active && context)void context.close().catch(()=>{});say('Speaker test could not start. Check browser audio output.');}
+  });
   window.addEventListener('pagehide',()=>{if(active)stop(active,'You left the tour.');});
 })();
 ''';

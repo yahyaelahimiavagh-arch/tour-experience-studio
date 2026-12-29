@@ -251,3 +251,10 @@ PR #16 merged at `c030c2e4968e59db4f2e82ade9abfa37c289f6b2`. CI run 52149464033 
 - Existing Android native PCM capture now supplies a separate authenticated same-origin HTTP stream for browser guests. No ICE, no cloud. Direct PCM default on integrated Android guide; prior RTC and native PCM options retained. Two-listener cap, foreground-only, trusted LAN unencrypted pilot, physical proof pending. See architecture/web-04-direct-hotspot.md.
 
 - Ten Node VM browser tests passed locally, including direct PCM framing, playback gate, mute, bounded burst and prior RTC paths. Dart server loopback and Flutter Android build queued; field confirmation required.
+
+## WEB-05 — audible source and background guide
+- Owner physical WEB-04: browser showed connected, 649 PCM packets and zero drops; no audible voice; app switch ended foreground-only guide. Direct local transport observed, no evidence of speech in payload or output.
+- Narration-only PCM uses raw Android MIC rather than VoiceCommunication/mixer; route mixing retained. Both endpoints expose capture/signal and scheduled counts; browser schedules 40-ms blocks with bounded horizon, adjustable gain and deliberate local speaker beep.
+- Explicit Android guide notification may preserve the exact native PCM capture on app switching; no guest playback or capture without live service, End/detach/service loss stop capture. Prior RTC lane remains. Physical voice and life-cycle verification pending. See architecture/web-05-audible-background.md.
+
+- Eleven synthetic browser tests passed, including direct PCM four-block scheduling, bounded bursts, mute/leave, isolated speaker test and prior RTC tests. Android compilation and physical capture/background are not yet verified.

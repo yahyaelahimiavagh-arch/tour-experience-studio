@@ -23,6 +23,8 @@ const webGuestHtml = r'''
     </label>
     <button type="button" id="join" disabled>Join &amp; listen</button>
     <button type="button" id="play" hidden>Play audio</button>
+    <button type="button" id="speakerTest" hidden>Test speaker</button>
+    <label id="volumeLabel" hidden>Listening volume <input type="range" id="volume" min="0" max="200" value="100"></label>
     <div class="controls">
       <button type="button" id="mute" hidden>Mute my audio</button>
       <button type="button" id="leave" hidden>Leave tour</button>
@@ -58,6 +60,8 @@ button{border:0;border-radius:12px;font:inherit;font-weight:700;width:100%;min-h
 button:focus-visible{outline:3px solid #f8cf71;outline-offset:3px}
 button:disabled{opacity:.48;cursor:default}
 #join,#play{background:#56dcb5;color:#112b29}
+#speakerTest{margin-top:10px;background:#334a5b;color:#f5f8fa}
+#volumeLabel{display:block;margin-top:12px;font-size:14px}#volume{width:100%;accent-color:#56dcb5}
 .controls{display:flex;gap:10px;margin-top:10px}
 .controls button{background:#334a5b;color:#f5f8fa;flex:1;font-size:14px}
 details{margin-top:18px;font-size:13px;color:#bed0db}summary{cursor:pointer;font-weight:600}

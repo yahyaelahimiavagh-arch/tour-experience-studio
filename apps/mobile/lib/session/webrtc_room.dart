@@ -204,7 +204,8 @@ class LanRoomHost {
     final publisher = route == null ? null : LiveRoutePublisher(route);
     final authority = RoomAuthority(capacity: audioMode == RoomAudioMode.pcmProgram && capacity > 2 ? 2 : capacity);
     final TourRoomMedia media = audioMode == RoomAudioMode.pcmProgram
-        ? await PcmRoomHostMedia.capture(canSend: authority.canStream, onChange: onChange, onFailure: () {
+        ? await PcmRoomHostMedia.capture(canSend: authority.canStream, onChange: onChange,
+          microphoneOnly: route == null, onFailure: () {
             if (authority.status == SessionStatus.active) authority.setMuted(true);
             onChange();
           })
@@ -241,6 +242,8 @@ class LanRoomHost {
   String get browserPin => server.browserPin;
   List<GuestView> get guests => server.authority.guests;
   bool get muted => server.authority.muted;
+  int? get captureFrames => media is PcmRoomHostMedia ? (media as PcmRoomHostMedia).captureFrames : null;
+  int? get capturePeak => media is PcmRoomHostMedia ? (media as PcmRoomHostMedia).capturePeak : null;
   bool get programFailed {
     final current = media;
     return current is PcmRoomHostMedia && current.failed;

@@ -51,7 +51,7 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
   bool _keepGuideAudio = true, _guideBackgroundActive = false;
   Completer<void>? _resumeWaiter;
   bool get _canKeepGuideAudio => Platform.isAndroid && widget.enableTour &&
-    _directorRole && _audioMode == RoomAudioMode.rtcAudio;
+    _directorRole;
   LanRoomHost? _host;
   RouteManifest? _selectedRoute;
   RouteAudioPreflight? _routeCheck;
@@ -283,9 +283,9 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
     _guest?.coordinationForeground(_foreground);
     _host?.tour?.foreground(_foreground, inactive: state == AppLifecycleState.inactive);
     final keepRoom = preserveGuideRoom(state: state, serviceReady: _guideBackgroundActive,
-      voiceRoomActive: _host?.audioMode == RoomAudioMode.rtcAudio);
+      voiceRoomActive: _host != null);
     if (background && !keepRoom) {
-      // Native guest, PCM and non-service guide sessions remain foreground-only.
+      // Native guests and guides without an explicit active service remain foreground-only.
       unawaited(_stop(background: true));
     } else if (!_foreground) {
       // Only voice stays live with the notification. No camera, still or
@@ -383,7 +383,7 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
               SwitchListTile(contentPadding: EdgeInsets.zero,
                 title: Text(_directorRole ? 'Offline hotspot (direct browser audio)' : 'Experimental Android PCM program'),
                 subtitle: Text(_directorRole
-                  ? 'Recommended for phone hotspot without internet. Keep Guide studio open. Off selects the previous WebRTC voice mode.'
+                  ? 'Recommended for phone hotspot without internet. Enable the guide notification to keep live narration while switching apps. Off selects WebRTC.'
                   : 'Native PCM data-channel test receiver. Browser guests do not need this app.'),
                 value: _pcmTrial, onChanged: _busy || _closing ? null : (value) => setState(() => _pcmTrial = value)),
             if (widget.role != null && (_directorRole || _guestRole))
@@ -449,7 +449,7 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
             Center(child: Container(color: Colors.white, padding: const EdgeInsets.all(8),
               child: QrImageView(data: host.invitation, size: 190.0))),
             Text(host.server.supportsBrowserPcm
-              ? 'Offline direct audio: keep this guide screen open. Scan QR or type the short address and PIN.'
+              ? 'Offline direct audio. Scan QR or type the short address and PIN.'
               : 'Scan QR or type the short address on the same Wi-Fi, then enter the PIN.'),
             if (host.audioMode == RoomAudioMode.rtcAudio || host.server.supportsBrowserPcm) ...[
               SelectableText(host.browserAddress, style: Theme.of(context).textTheme.headlineSmall),
@@ -483,6 +483,12 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
                 label: const Text('Share guest link')),
             Text(host.audioMode == RoomAudioMode.pcmProgram
               ? 'Browser listeners use direct local HTTP audio. Native PCM test listeners are also supported.' : 'Browser guests and native test listeners use WebRTC microphone-only voice mode.'),
+            if (host.capturePeak case final peak?) ...[
+              const SizedBox(height: 8),
+              Text('Microphone signal: ${peak == 0 ? '0 (silent)' : '$peak / 32768'}'),
+              LinearProgressIndicator(value: (peak / 32768).clamp(0.0, 1.0).toDouble()),
+              Text('Captured PCM blocks: ${host.captureFrames ?? 0}'),
+            ],
             Text('Members: ${host.guests.length} / ${host.server.authority.capacity}'),
             for (final member in host.guests)
               ListTile(contentPadding: EdgeInsets.zero,
