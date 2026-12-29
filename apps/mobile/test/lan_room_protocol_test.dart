@@ -54,11 +54,11 @@ class FakeBrowserPcm extends FakeMedia implements BrowserPcmSource {
   }
 }
 
-Future<int> rawPost(Uri endpoint, String path, String token, Map<String, dynamic> data) async {
+Future<int> rawPost(Uri endpoint, String path, String? token, Map<String, dynamic> data) async {
   final http = HttpClient();
   try {
     final request = await http.postUrl(endpoint.replace(path: path));
-    request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+    if (token != null) request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
     request.headers.contentType = ContentType.json;
     request.write(jsonEncode(data));
     final response = await request.close();
@@ -156,6 +156,46 @@ void main() {
     expect(changed, contains('a=candidate:1 1 udp 123 192.168.43.2 50000 typ host'));
     expect(addLanMdnsAlternates(changed, '192.168.43.2'), changed);
     expect(addLanMdnsAlternates(sdp, '8.8.8.8'), sdp);
+  });
+
+  test('PIN-free join is opt-in, direct browser-only, capacity and member tokens enforced', () async {
+    final locked = await LanRoomServer.start(address: InternetAddress.loopbackIPv4,
+      authority: RoomAuthority(capacity: 1), media: FakeBrowserPcm(), onChange: () {},
+      allowLoopback: true, audioMode: RoomAudioMode.pcmProgram);
+    final open = await LanRoomServer.start(address: InternetAddress.loopbackIPv4,
+      authority: RoomAuthority(capacity: 1), media: FakeBrowserPcm(), onChange: () {},
+      allowLoopback: true, audioMode: RoomAudioMode.pcmProgram, allowOpenBrowserJoin: true);
+    final http = HttpClient();
+    final body = {'version': 1, 'role': 'guest', 'browser': true, 'audioMode': 'pcmProgram'};
+    try {
+      expect(await rawPost(locked.invite.endpoint, '/v1/join', null, body), 401);
+      expect(await rawPost(open.invite.endpoint, '/v1/join', null, {...body, 'browser': false}), 401);
+      expect(await rawPost(open.invite.endpoint, '/v1/join', null, {...body, 'role': 'director'}), 403);
+      expect(await rawPost(open.invite.endpoint, '/v1/join', 'invalid', body), 401);
+      final scriptRequest = await http.getUrl(open.invite.endpoint.replace(path: '/room.js'));
+      final script = await utf8.decoder.bind(await scriptRequest.close()).join();
+      expect(script, contains('const openJoin=true;'));
+      expect(script, isNot(contains(open.invite.token)));
+
+      final request = await http.postUrl(open.invite.endpoint.replace(path: '/v1/join'));
+      request.headers.contentType = ContentType.json;
+      request.write(jsonEncode(body));
+      final response = await request.close();
+      expect(response.statusCode, 200);
+      final joined = jsonDecode(await utf8.decoder.bind(response).join()) as Map<String, dynamic>;
+      final id = joined['memberId'] as String, token = joined['memberToken'] as String;
+      expect(await rawPost(open.invite.endpoint, '/v1/join', null, body), 409);
+      final denied = await http.getUrl(open.invite.endpoint.replace(path: '/v1/members/$id/audio'));
+      final deniedResponse = await denied.close();
+      expect(deniedResponse.statusCode, 401);
+      await deniedResponse.drain<void>();
+      expect(await rawPost(open.invite.endpoint, '/v1/members/$id/leave', token, {}), 200);
+      expect(open.authority.guests, isEmpty);
+    } finally {
+      http.close(force: true);
+      await open.close();
+      await locked.close();
+    }
   });
 
   test('direct browser joins PCM room without creating ICE peer; HTTP audio is authenticated', () async {

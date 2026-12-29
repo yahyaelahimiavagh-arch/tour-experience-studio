@@ -44,9 +44,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p pilot-out
-          cp "$RUNNER_TEMP/tes-pilot/apps/mobile/build/app/outputs/flutter-apk/app-debug.apk" pilot-out/TES-Web-07-arm64.apk
+          cp "$RUNNER_TEMP/tes-pilot/apps/mobile/build/app/outputs/flutter-apk/app-debug.apk" pilot-out/TES-Web-08-arm64.apk
           cd pilot-out
-          apk=TES-Web-07-arm64.apk
+          apk=TES-Web-08-arm64.apk
           bt="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -1)"
           "$bt" verify --verbose --print-certs "$apk"
           "$(dirname "$bt")/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
@@ -61,7 +61,7 @@ jobs:
           if grep -Eq 'ACCESS_BACKGROUND_LOCATION|MANAGE_EXTERNAL_STORAGE' "$RUNNER_TEMP/badging"; then exit 1; fi
           python3 - <<'PY'
           import zipfile
-          with zipfile.ZipFile('TES-Web-07-arm64.apk') as apk:
+          with zipfile.ZipFile('TES-Web-08-arm64.apk') as apk:
               assert apk.testzip() is None
               entries = set(apk.namelist())
               for path in ['AndroidManifest.xml', 'classes.dex', 'assets/flutter_assets/kernel_blob.bin',
@@ -78,7 +78,7 @@ jobs:
           ls -lh "$apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: TES-Web-07-arm64
+          name: TES-Web-08-arm64
           path: pilot-out/
           retention-days: 1
           if-no-files-found: error

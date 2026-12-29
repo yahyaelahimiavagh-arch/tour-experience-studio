@@ -8,12 +8,12 @@ const source = fs.readFileSync(path.resolve(__dirname,
 const id = c=>c.repeat(32);
 const packet=seq=>{const data=new Uint8Array(968);const v=new DataView(data.buffer);
   v.setUint32(0,0x54455331);v.setUint32(4,seq);v.setInt16(8,16384,true);return data;};
-function harness(){
+function harness({openJoin=false,mode='stable',pin='123456'}={}){
   const elements={},calls=[],scheduled=[],timers=new Map(),streams=[];
   let n=0, context, aborted=false, audioFailure=0, statusFailure=0, now=10000;
   let statusData={sessionId:id('c'),answered:true,connection:'connected',hostMuted:false};
-  for(const name of ['join','leave','mute','play','pin','pinLabel','status','diagnostics','metrics','speakerTest','volume','volumeLabel']){
-    elements[name]={hidden:false,listeners:{},value:name==='pin'?'123456':name==='volume'?'100':'',
+  for(const name of ['join','leave','mute','play','pin','pinLabel','status','diagnostics','metrics','speakerTest','volume','volumeLabel','latencyMode','latencyLabel']){
+    elements[name]={hidden:false,listeners:{},value:name==='pin'?pin:name==='volume'?'100':name==='latencyMode'?mode:'',
       addEventListener(type,fn){this.listeners[type]=fn;}};
   }
   class AC{
@@ -40,13 +40,13 @@ function harness(){
   const end=()=>streams.at(-1).cancel();
   const reply=data=>({ok:true,json:async()=>data});
   const win={AudioContext:AC,addEventListener(){}};
-  vm.runInNewContext(source,{document:{getElementById:id=>elements[id]},window:win,
+  vm.runInNewContext(openJoin?source.replace('const openJoin=false;','const openJoin=true;'):source,{document:{getElementById:id=>elements[id]},window:win,
     location:{hash:''},history:{replaceState(){}},AbortController,Date:{now:()=>now},Uint8Array,DataView,Set,Float32Array,
     setTimeout(fn,ms){timers.set(++n,{fn,ms});return n;},clearTimeout(i){timers.delete(i);},
     fetch:async(url,opts)=>{
       calls.push({url,opts});
       if(url==='/v1/join'){
-        assert.equal(opts.headers.Authorization,'Bearer 123456');
+        assert.equal(opts.headers.Authorization,openJoin?undefined:'Bearer 123456');
         assert.equal(JSON.parse(opts.body).audioMode,'pcmProgram');
         return reply({version:1,transport:'httpPcm',memberId:id('a'),memberToken:id('b'),sessionId:id('c')});
       }
@@ -183,4 +183,33 @@ test('changed session identity fails closed',async()=>{
   h.send(header);await settle();
   assert.equal(h.context.state,'closed');
   assert.equal(h.calls.filter(c=>c.url==='/v1/join').length,1);
+});
+
+test('explicit open LAN room needs no PIN but subsequent requests use member token',async()=>{
+  const h=harness({openJoin:true,pin:''});
+  assert.equal(h.elements.pinLabel.hidden,true);
+  assert.equal(h.elements.join.disabled,false);
+  h.elements.join.listeners.click();await settle();
+  assert.equal(h.calls[0].opts.headers.Authorization,undefined);
+  assert.ok(h.calls.some(c=>c.url.endsWith('/audio') && c.opts.headers.Authorization==='Bearer '+id('b')));
+  h.send(header);await settle();h.elements.leave.listeners.click();await settle();
+});
+test('PIN remains required when guide has not enabled open admission',()=>{
+  const h=harness({pin:''});
+  assert.equal(h.elements.pinLabel.hidden,false);
+  assert.equal(h.elements.join.disabled,true);
+});
+test('Fast starts from 120 ms, grows after underrun, Stable restores original 240 ms',async()=>{
+  const h=harness({mode:'fast'});h.elements.join.listeners.click();await settle();
+  h.send(header);await settle();
+  const data=new Uint8Array(12*968);
+  for(let i=0;i<12;i++)data.set(packet(i),i*968);
+  h.send(data);await settle();h.tick(20);
+  assert.ok(h.scheduled.length>0);
+  assert.ok(Math.abs(h.scheduled[0].t-h.context.currentTime-0.025)<1e-8);
+  h.context.currentTime=2;h.tick(20);h.tick(1000);await settle();
+  assert.match(h.elements.metrics.textContent,/reserve: 160 ms/);
+  h.elements.latencyMode.value='stable';h.elements.latencyMode.listeners.change();
+  assert.match(h.elements.metrics.textContent,/reserve: 240 ms/);
+  h.elements.leave.listeners.click();await settle();
 });

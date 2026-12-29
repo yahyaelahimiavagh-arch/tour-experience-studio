@@ -135,7 +135,7 @@ abstract interface class RoomHostMedia {
 /// Guest audio protocol remains receive-only. Optional separately authorized
 /// video extension has no remote director/admin endpoint.
 class LanRoomServer {
-  LanRoomServer._(this._http, this.authority, this.media, this.invite, this._onChange, this.visual, this.coordination, this.liveRoute, this.audioMode);
+  LanRoomServer._(this._http, this.authority, this.media, this.invite, this._onChange, this.visual, this.coordination, this.liveRoute, this.audioMode, this.allowOpenBrowserJoin);
   final HttpServer _http;
   final RoomAuthority authority;
   final RoomHostMedia media;
@@ -144,6 +144,7 @@ class LanRoomServer {
   final CoordinationRoom? coordination;
   final LiveRoutePublisher? liveRoute;
   final RoomAudioMode audioMode;
+  final bool allowOpenBrowserJoin;
   final void Function() _onChange;
   Timer? _sweep;
   bool _closed = false;
@@ -154,12 +155,29 @@ class LanRoomServer {
   bool get supportsBrowserPcm => audioMode == RoomAudioMode.pcmProgram && media is BrowserPcmSource;
   DateTime? _pinWindow;
   int _pinFailures = 0;
+  DateTime? _openJoinWindow;
+  int _openJoinAttempts = 0;
 
   // Only manual browser joins can use a short, rate-limited room PIN.
   String? _joinToken(HttpRequest request) {
     final full = _bearer(request);
     if (full != null) return full;
     final auth = request.headers.value(HttpHeaders.authorizationHeader);
+    if (auth == null && allowOpenBrowserJoin && supportsBrowserPcm) {
+      // Explicitly enabled trusted-LAN admission only; never a native,
+      // assistant, remote online, or malformed/rejected credential bypass.
+      final peer = request.connectionInfo?.remoteAddress;
+      if (peer == null || !isLanIpv4(peer, allowLoopback: _http.address.isLoopback) ||
+          request.headers.contentType?.mimeType != 'application/json') return null;
+      final now = DateTime.now();
+      if (_openJoinWindow == null || now.difference(_openJoinWindow!) >= const Duration(minutes: 1)) {
+        _openJoinWindow = now;
+        _openJoinAttempts = 0;
+      }
+      if (_openJoinAttempts >= 20) throw const RoomFault(429, 'join_try_later');
+      _openJoinAttempts++;
+      return invite.token;
+    }
     if (auth == null || !RegExp(r'^Bearer [0-9]{6}$').hasMatch(auth)) return null;
     final now = DateTime.now();
     if (_pinWindow == null || now.difference(_pinWindow!) >= const Duration(minutes: 1)) {
@@ -184,6 +202,7 @@ class LanRoomServer {
     bool enableCoordination = false,
     LiveRoutePublisher? liveRoute,
     RoomAudioMode audioMode = RoomAudioMode.rtcAudio,
+    bool allowOpenBrowserJoin = false,
   }) async {
     if (!isLanIpv4(address, allowLoopback: allowLoopback)) {
       throw const FormatException('Private IPv4 required');
@@ -197,7 +216,8 @@ class LanRoomServer {
     );
     final visual = visualMedia == null ? null : VisualRoom(room: authority, media: visualMedia, onChange: onChange);
     final coordination = enableCoordination ? CoordinationRoom(authority, onChange: onChange) : null;
-    final server = LanRoomServer._(http, authority, media, invite, onChange, visual, coordination, liveRoute, audioMode);
+    final server = LanRoomServer._(http, authority, media, invite, onChange, visual, coordination, liveRoute, audioMode,
+      allowOpenBrowserJoin && audioMode == RoomAudioMode.pcmProgram && media is BrowserPcmSource);
     http.listen((request) => unawaited(server._handle(request)));
     server._sweep = Timer.periodic(const Duration(seconds: 5), (_) {
       unawaited(server._expire());
@@ -245,6 +265,7 @@ class LanRoomServer {
     if (browser && audioMode != RoomAudioMode.rtcAudio && !supportsBrowserPcm) {
       throw const RoomFault(400, 'browser_voice_only');
     }
+    if (role != SessionRole.guest.name) throw const RoomFault(403, 'guest_only');
     final credentials = authority.join(browser ? _joinToken(request) : _bearer(request), role: role);
     if (browser) _browserMembers.add(credentials.memberId);
     _onChange();
@@ -561,7 +582,9 @@ class LanRoomServer {
             break;
           case '/room.js':
             response.headers.contentType = ContentType('application', 'javascript', charset: 'utf-8');
-            response.write(supportsBrowserPcm ? webGuestPcmJs : webGuestJs);
+            response.write(supportsBrowserPcm
+              ? (allowOpenBrowserJoin ? webGuestPcmJs.replaceFirst('const openJoin=false;', 'const openJoin=true;') : webGuestPcmJs)
+              : webGuestJs);
             break;
         }
         return;

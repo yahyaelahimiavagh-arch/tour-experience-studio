@@ -25,13 +25,16 @@ const webGuestHtml = r'''
     <button type="button" id="play" hidden>Play audio</button>
     <button type="button" id="speakerTest" hidden>Test speaker</button>
     <label id="volumeLabel" hidden>Listening volume <input type="range" id="volume" min="0" max="200" value="100"></label>
+    <label id="latencyLabel" hidden>Playback mode
+      <select id="latencyMode"><option value="fast" selected>Fast · adaptive</option><option value="stable">Stable</option></select>
+    </label>
     <div class="controls">
       <button type="button" id="mute" hidden>Mute my audio</button>
       <button type="button" id="leave" hidden>Leave tour</button>
     </div>
     <details id="diagnostics" hidden><summary>Connection details</summary>
       <p id="metrics">Waiting for audio statistics.</p>
-      <p>Packet counts and arrival jitter are not end-to-end latency.</p>
+      <p>Buffered audio and packet statistics are not end-to-end latency.</p>
     </details>
     <audio id="audio" playsinline></audio>
   </section>
@@ -61,7 +64,8 @@ button:focus-visible{outline:3px solid #f8cf71;outline-offset:3px}
 button:disabled{opacity:.48;cursor:default}
 #join,#play{background:#56dcb5;color:#112b29}
 #speakerTest{margin-top:10px;background:#334a5b;color:#f5f8fa}
-#volumeLabel{display:block;margin-top:12px;font-size:14px}#volume{width:100%;accent-color:#56dcb5}
+#volumeLabel,#latencyLabel{display:block;margin-top:12px;font-size:14px}#volume{width:100%;accent-color:#56dcb5}
+#latencyMode{display:block;width:100%;padding:10px;margin-top:4px;border:1px solid #527085;border-radius:10px;background:#12212e;color:inherit;font:inherit}
 .controls{display:flex;gap:10px;margin-top:10px}
 .controls button{background:#334a5b;color:#f5f8fa;flex:1;font-size:14px}
 details{margin-top:18px;font-size:13px;color:#bed0db}summary{cursor:pointer;font-weight:600}

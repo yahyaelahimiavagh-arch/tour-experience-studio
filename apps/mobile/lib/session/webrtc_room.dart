@@ -194,6 +194,7 @@ class LanRoomHost {
     RoomAudioMode audioMode = RoomAudioMode.rtcAudio,
     bool enableVisual = false,
     bool enableCoordination = false,
+    bool allowOpenBrowserJoin = false,
     RouteManifest? route,
     AuthorizedAudioStore? routeAudio,
     bool Function()? stillAllowed,
@@ -216,6 +217,7 @@ class LanRoomHost {
       final server = await LanRoomServer.start(
         address: address, authority: authority, media: media, onChange: onChange,
         visualMedia: visualMedia, enableCoordination: enableCoordination, liveRoute: publisher, audioMode: audioMode,
+        allowOpenBrowserJoin: allowOpenBrowserJoin,
       );
       if (stillAllowed?.call() == false) {
         media.mute(true);

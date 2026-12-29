@@ -49,6 +49,7 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
   final _startGate = PilotStartGate();
   final _guideBackground = GuideBackgroundAudio();
   bool _keepGuideAudio = true, _guideBackgroundActive = false;
+  bool _allowOpenBrowserJoin = false;
   Completer<void>? _resumeWaiter;
   bool get _canKeepGuideAudio => Platform.isAndroid && widget.enableTour &&
     _directorRole;
@@ -169,6 +170,7 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
       if (!allowed()) return;
       host = await LanRoomHost.start(address, onChange: _changed,
         enableVisual: widget.enableVisual, enableCoordination: widget.enableCoordination,
+        allowOpenBrowserJoin: _audioMode == RoomAudioMode.pcmProgram && _allowOpenBrowserJoin,
         route: route, routeAudio: route == null ? null : workspace!.audio, audioMode: _audioMode, stillAllowed: allowed);
       if (!allowed()) return;
       if (keepAudio) {
@@ -386,6 +388,12 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
                   ? 'Recommended for phone hotspot without internet. Enable the guide notification to keep live narration while switching apps. Off selects WebRTC.'
                   : 'Native PCM data-channel test receiver. Browser guests do not need this app.'),
                 value: _pcmTrial, onChanged: _busy || _closing ? null : (value) => setState(() => _pcmTrial = value)),
+            if (_directorRole && _audioMode == RoomAudioMode.pcmProgram)
+              SwitchListTile(contentPadding: EdgeInsets.zero,
+                title: const Text('Join without PIN'),
+                subtitle: const Text('Trusted Wi-Fi only. Anyone on this network with the short address can join. QR invitations work without typing a PIN in either mode.'),
+                value: _allowOpenBrowserJoin, onChanged: _busy || _closing ? null
+                  : (value) => setState(() => _allowOpenBrowserJoin = value)),
             if (widget.role != null && (_directorRole || _guestRole))
               Text(_audioMode == RoomAudioMode.pcmProgram
                 ? 'Offline direct audio · maximum two listeners for this pilot'
@@ -449,11 +457,14 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
             Center(child: Container(color: Colors.white, padding: const EdgeInsets.all(8),
               child: QrImageView(data: host.invitation, size: 190.0))),
             Text(host.server.supportsBrowserPcm
-              ? 'Offline direct audio. Scan QR or type the short address and PIN.'
+              ? (host.server.allowOpenBrowserJoin
+                ? 'Scan QR or type the short address, then tap Join. No tour PIN needed.'
+                : 'Scan QR to join directly, or type the short address and PIN.')
               : 'Scan QR or type the short address on the same Wi-Fi, then enter the PIN.'),
             if (host.audioMode == RoomAudioMode.rtcAudio || host.server.supportsBrowserPcm) ...[
               SelectableText(host.browserAddress, style: Theme.of(context).textTheme.headlineSmall),
-              SelectableText('PIN: ${host.browserPin}', style: Theme.of(context).textTheme.titleLarge),
+              if (!host.server.allowOpenBrowserJoin)
+                SelectableText('PIN: ${host.browserPin}', style: Theme.of(context).textTheme.titleLarge),
               OutlinedButton.icon(
                 onPressed: () async {
                   await Clipboard.setData(ClipboardData(text: 'http://${host.browserAddress}'));

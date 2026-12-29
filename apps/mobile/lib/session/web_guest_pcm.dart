@@ -8,20 +8,23 @@ const webGuestPcmJs = r'''
   const pin=el('pin'), pinLabel=el('pinLabel'), status=el('status');
   const diagnostics=el('diagnostics'), metrics=el('metrics');
   const speakerTest=el('speakerTest'), volume=el('volume'), volumeLabel=el('volumeLabel');
+  const latencyMode=el('latencyMode'), latencyLabel=el('latencyLabel');
+  const openJoin=false;
   const AC=window.AudioContext || window.webkitAudioContext;
   const isToken=value=>typeof value==='string' && /^[a-f0-9]{32}$/.test(value);
   const invite=location.hash.slice(1), hasInvite=isToken(invite);
   if(hasInvite) {try{history.replaceState(null,'','/');}catch(_){}}
   let active=null;
   const say=message=>{status.textContent=message;};
-  const credential=()=>hasInvite?invite:pin.value.trim();
-  const allowed=()=>!!AC && (hasInvite || /^[0-9]{6}$/.test(credential()));
-  pinLabel.hidden=hasInvite || !AC;
+  const credential=()=>hasInvite?invite:openJoin?null:pin.value.trim();
+  const allowed=()=>!!AC && (hasInvite || openJoin || /^[0-9]{6}$/.test(credential()));
+  pinLabel.hidden=hasInvite || openJoin || !AC;
+  latencyLabel.hidden=!AC;
   speakerTest.hidden=!AC; volumeLabel.hidden=!AC;
   join.disabled=!allowed();
   pin.addEventListener('input',()=>{if(!active)join.disabled=!allowed();});
   say(!AC?'This browser does not support audio playback. Try Chrome.':
-    hasInvite?'Ready · direct hotspot audio.':'Enter the PIN on your guide’s phone.');
+    hasInvite || openJoin?'Ready · tap Join & listen.':'Enter the PIN on your guide’s phone.');
 
   async function request(path, token, method, body, timeout=6000) {
     const controller=new AbortController();
@@ -29,7 +32,7 @@ const webGuestPcmJs = r'''
     try {
       const response=await fetch(path,{method,credentials:'omit',cache:'no-store',
         redirect:'error',signal:controller.signal,headers:{
-          Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'})},
+          ...(token===null?{}:{Authorization:'Bearer '+token}),...(body===undefined?{}:{'Content-Type':'application/json'})},
         ...(body===undefined?{}:{body:JSON.stringify(body)})});
       if(!response.ok){const e=new Error('request_rejected');e.code=response.status;throw e;}
       return await response.json();
@@ -54,12 +57,21 @@ const webGuestPcmJs = r'''
     if(s.context)void s.context.close().catch(()=>{});
     release(s);
     join.hidden=false;join.disabled=!allowed();join.textContent='Join again';
-    pinLabel.hidden=hasInvite;leave.hidden=mute.hidden=play.hidden=diagnostics.hidden=true;
+    pinLabel.hidden=hasInvite || openJoin;leave.hidden=mute.hidden=play.hidden=diagnostics.hidden=true;
     say(message);
   }
-  // A bounded jitter queue separates network burst timing from audio-clock timing.
-  // 24 x 10 ms startup reserve; contiguous 40 ms buffers scheduled 180 ms ahead.
-  const startFrames=24, maxFrames=64, blockFrames=4;
+  // Retain the field-tested 40 ms contiguous playback blocks. Fast mode starts
+  // with a smaller reserve and grows after underruns; Stable restores WEB-07.
+  const blockFrames=4;
+  const fastMode=()=>latencyMode.value!=='stable';
+  function configureLatency(s){
+    s.fast=fastMode();s.reserveFrames=s.fast?12:24;
+  }
+  function increaseReserve(s){
+    if(s.fast)s.reserveFrames=Math.min(24,s.reserveFrames+4);
+  }
+  const queueLimit=s=>s.fast?Math.min(44,s.reserveFrames+20):64;
+  const horizon=s=>s.fast?0.10+(s.reserveFrames-12)*0.005:0.18;
   function enqueue(s,frame){
     const view=new DataView(frame.buffer,frame.byteOffset,frame.byteLength);
     const samples=new Float32Array(480);
@@ -76,7 +88,7 @@ const webGuestPcmJs = r'''
       if(delta===0 || delta>=0x80000000){s.dropped++;return;}
       const gap=delta-1;
       s.missing+=gap;
-      if(gap>5){s.dropped+=s.queue.length;resetAudio(s);s.rebuffers++;}
+      if(gap>5){s.dropped+=s.queue.length;resetAudio(s);s.rebuffers++;increaseReserve(s);}
       else if(gap){
         // Short lost blocks: interpolate smoothly toward the next block, instead
         // of hard jumps or compressing away the missing time.
@@ -92,9 +104,9 @@ const webGuestPcmJs = r'''
       }
     }
     s.lastSeq=seq;s.lastSample=samples[479];s.queue.push(samples);
-    if(s.queue.length>maxFrames){
+    if(s.queue.length>queueLimit(s)){
       // Retire stale history rather than build seconds of lag.
-      const excess=s.queue.length-startFrames;
+      const excess=s.queue.length-s.reserveFrames;
       s.queue.splice(0,excess);s.dropped+=excess;
     }
   }
@@ -109,13 +121,13 @@ const webGuestPcmJs = r'''
     if(s.nextTime && s.nextTime<now+0.005){
       // A real underrun: rebuild the reserve rather than repeatedly starting
       // individual short, clicking buffers after each packet arrival.
-      s.nextTime=0;s.rebuffers++;
+      s.nextTime=0;s.rebuffers++;increaseReserve(s);
     }
     if(!s.nextTime){
-      if(s.queue.length<startFrames)return;
-      s.nextTime=now+0.040;
+      if(s.queue.length<s.reserveFrames)return;
+      s.nextTime=now+(s.fast?0.025:0.040);
     }
-    while(s.queue.length>=blockFrames && s.nextTime<now+0.180){
+    while(s.queue.length>=blockFrames && s.nextTime<now+horizon(s)){
       const buffer=s.context.createBuffer(1,480*blockFrames,48000);
       const channel=buffer.getChannelData(0);
       for(let i=0;i<blockFrames;i++)channel.set(s.queue.shift(),i*480);
@@ -153,12 +165,13 @@ const webGuestPcmJs = r'''
     metrics.textContent='Direct TCP · PCM packets: '+s.received+' · scheduled: '+s.scheduled+
       ' · signal peak: '+s.peak+'/32768 · dropped: '+s.dropped+' · missing: '+s.missing+
       ' · rebuffer: '+s.rebuffers+' · queue: '+(s.queue.length*10)+' ms · output: '+s.context.state+
-      ' · reconnects: '+s.reconnects;
+      ' · reconnects: '+s.reconnects+' · reserve: '+(s.reserveFrames*10)+' ms'+
+      ' · buffered audio: '+Math.round(s.queue.length*10+Math.max(0,s.nextTime-s.context.currentTime)*1000)+' ms';
   }
   function recover(s,generation,error){
     if(!current(s,generation))return;
     if(terminal(error)){
-      stop(s,'Tour ended or membership expired. Ask your guide for the current PIN.');return;
+      stop(s,'Tour ended or membership expired. Ask your guide for the current invitation.');return;
     }
     // Only the authenticated audio response is reopened. Never automatically
     // join a different room, allocate a second slot, or replay queued audio.
@@ -256,7 +269,7 @@ const webGuestPcmJs = r'''
       queue:[],lastSeq:null,lastSample:0,peak:0,scheduled:0,missing:0,rebuffers:0,
       header:false,authorized:false,hostMuted:false,localMuted:false,received:0,
       dropped:0,failures:0,lastFrame:Date.now(),generation:0,retryCount:0,reconnects:0,connectedSince:null};
-    active=s;pump(s);join.hidden=pinLabel.hidden=true;leave.hidden=false;
+    configureLatency(s);active=s;pump(s);join.hidden=pinLabel.hidden=true;leave.hidden=false;
     mute.textContent='Mute my audio';
     say('Joining guide · direct hotspot mode…');
     try{
@@ -270,7 +283,7 @@ const webGuestPcmJs = r'''
       void readStream(s);
     }catch(e){
       if(active!==s)return;
-      stop(s,e.code===401?'Incorrect PIN or expired QR.':e.code===429?'Too many PIN attempts. Try again later.':
+      stop(s,e.code===401?'Join not authorized. Ask your guide for the current invitation.':e.code===429?'Too many join attempts. Try again later.':
         e.code===409?'Room full or stream unavailable. Ask your guide.':
         'Direct audio stream stopped. Keep Guide studio open and join again.');
     }
@@ -283,6 +296,9 @@ const webGuestPcmJs = r'''
     mute.textContent=s.localMuted?'Resume my audio':'Mute my audio';
   });
   play.addEventListener('click',()=>{if(active)void active.context.resume().catch(()=>{});});
+  latencyMode.addEventListener('change',()=>{
+    if(active){resetAudio(active);configureLatency(active);updateMetrics(active);}
+  });
   volume.addEventListener('input',()=>{if(active)active.gain.gain.value=Math.max(0,Math.min(2,Number(volume.value)/100));});
   // Local, opt-in short non-musical test beep; no microphone/network access.
   speakerTest.addEventListener('click',async()=>{
