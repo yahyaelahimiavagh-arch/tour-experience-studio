@@ -263,3 +263,17 @@ PR #16 merged at `c030c2e4968e59db4f2e82ade9abfa37c289f6b2`. CI run 52149464033 
 - Owner confirms WEB-05 speech arrives on both trusted Wi-Fi and Android hotspot, but is audibly intermittent/clicking. Background continuity is still unverified.
 - Native capture retains up to 120 ms of short main-thread scheduling delays (same packet format), HTTP coalesces writes at 40 ms with at most 200 ms unsent per listener, and the browser starts with 240 ms of audio reserve, uses contiguous audio-clock scheduling and bounded 640 ms queue. Short sequence gaps use interpolation, longer gaps rebuffer; explicit mute resets playback. Diagnostics distinguish missing packets, local drops and rebuffer events.
 - Twelve local Node synthetic tests pass, including variable arrival, sequence gap, underrun, overflow, authorization and mute. Loopback burst regression added for CI. Android compilation and physical audio continuity, measured delay and background/lock verification remain pending. Candidate 0.1.6+7 for owner field test only.
+
+## Roadmap v1.3 — owner-approved resilience and dual-path extension (2026-12-29)
+
+Owner reports the current local audio pilot plays speech over both ordinary Wi-Fi and Android hotspot. Qualitative observation only: prolonged audio quality, measured latency, range, battery, background/lock, guest compatibility and capacity remain open. The owner approved adding authorized backup/co-admin takeover, simultaneous online + offline playback, and conditional relay/mesh coverage extension to the master plan. This is a roadmap-only change, not a feature implementation or new build.
+
+| Gate | Status | Next acceptance action |
+|---|---|---|
+| STAB-01 | Next field gate | WEB-07 reliability candidate: 15-minute local runs, background, reconnect, controls, latency and battery evidence. |
+| STAB-02 | Planned | Incremental real-device 5/10/20/30 target stages, cross-platform, range and measured safe limits. |
+| RES-01/02 | Planned | Explicit scoped co-admin role and single-authority takeover; shared-LAN and lost-hotspot physical cases. |
+| HYB-01/02 | Planned | Simultaneous independent local and secured remote paths, WAN disruption/recovery, costs and opt-in policy. |
+| MESH-01/02 | Conditional / planned | Compare real topology feasibility before any authorized bounded relay implementation; demonstrate measurable range gain and no voice regression. |
+
+No code changes, APK packaging, production release or spending in this documentation update. See [Master Plan v1.3](../MASTER_PLAN.md#resilient-tour-delivery-extension--approved-roadmap-not-implemented).
