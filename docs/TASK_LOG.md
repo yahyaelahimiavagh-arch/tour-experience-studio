@@ -258,3 +258,8 @@ PR #16 merged at `c030c2e4968e59db4f2e82ade9abfa37c289f6b2`. CI run 52149464033 
 - Explicit Android guide notification may preserve the exact native PCM capture on app switching; no guest playback or capture without live service, End/detach/service loss stop capture. Prior RTC lane remains. Physical voice and life-cycle verification pending. See architecture/web-05-audible-background.md.
 
 - Eleven synthetic browser tests passed, including direct PCM four-block scheduling, bounded bursts, mute/leave, isolated speaker test and prior RTC tests. Android compilation and physical capture/background are not yet verified.
+
+## WEB-06 — continuous offline audio candidate
+- Owner confirms WEB-05 speech arrives on both trusted Wi-Fi and Android hotspot, but is audibly intermittent/clicking. Background continuity is still unverified.
+- Native capture retains up to 120 ms of short main-thread scheduling delays (same packet format), HTTP coalesces writes at 40 ms with at most 200 ms unsent per listener, and the browser starts with 240 ms of audio reserve, uses contiguous audio-clock scheduling and bounded 640 ms queue. Short sequence gaps use interpolation, longer gaps rebuffer; explicit mute resets playback. Diagnostics distinguish missing packets, local drops and rebuffer events.
+- Twelve local Node synthetic tests pass, including variable arrival, sequence gap, underrun, overflow, authorization and mute. Loopback burst regression added for CI. Android compilation and physical audio continuity, measured delay and background/lock verification remain pending. Candidate 0.1.6+7 for owner field test only.

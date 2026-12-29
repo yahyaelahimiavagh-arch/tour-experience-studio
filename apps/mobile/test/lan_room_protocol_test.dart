@@ -189,15 +189,22 @@ void main() {
       final enough = Completer<void>();
       final sub = stream.listen((data) {
         received.add(data);
-        if (received.length >= 4 + pcmPacketBytes && !enough.isCompleted) enough.complete();
+        if (received.length >= 4 + 8 * pcmPacketBytes && !enough.isCompleted) enough.complete();
       });
       await media.listening.future.timeout(const Duration(seconds: 3));
-      final packet = PcmPacket(92, Uint8List(pcmBytes)).encode();
-      media.frames.add(packet);
+      // A burst must retain the entire sequence, not discard blocks while
+      // the previous TCP flush is outstanding.
+      for (var i = 0; i < 8; i++) {
+        media.frames.add(PcmPacket(92 + i, Uint8List(pcmBytes)).encode());
+      }
       await enough.future.timeout(const Duration(seconds: 3));
       final bytes = received.takeBytes();
       expect(bytes.sublist(0, 4), [0x54, 0x45, 0x53, 0x50]);
-      expect(PcmPacket.decode(Uint8List.fromList(bytes.sublist(4))).sequence, 92);
+      expect(bytes.length, 4 + 8 * pcmPacketBytes);
+      for (var i = 0; i < 8; i++) {
+        expect(PcmPacket.decode(Uint8List.sublistView(bytes,
+          4 + i * pcmPacketBytes, 4 + (i + 1) * pcmPacketBytes)).sequence, 92 + i);
+      }
       expect(server.authority.guests.single.connection, ConnectionStatus.connected);
       expect(await rawPost(server.invite.endpoint, '/v1/members/$id/leave', token, {}), 200);
       await sub.cancel();

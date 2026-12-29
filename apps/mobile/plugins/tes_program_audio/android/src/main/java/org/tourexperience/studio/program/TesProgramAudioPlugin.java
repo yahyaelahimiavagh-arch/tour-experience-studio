@@ -253,6 +253,7 @@ public final class TesProgramAudioPlugin implements FlutterPlugin, ActivityAware
     final boolean microphoneOnly;
     final Object lock = new Object();
     final AtomicBoolean posting = new AtomicBoolean(false);
+    final ArrayBlockingQueue<byte[]> pendingFrames = new ArrayBlockingQueue<>(12);
     final short[] mic = new short[SAMPLES], output = new short[SAMPLES];
     long handle;
     int sequence;
@@ -324,17 +325,37 @@ public final class TesProgramAudioPlugin implements FlutterPlugin, ActivityAware
       try { record.stop(); } catch (RuntimeException ignored) {}
     }
     private void emit(int number) {
-      // One pending main-thread delivery, bounded when Flutter is slow.
-      if (!running || !posting.compareAndSet(false, true)) return;
+      if (!running) return;
       byte[] packet = new byte[PACKET_BYTES];
       ByteBuffer bytes = ByteBuffer.wrap(packet);
       bytes.putInt(0x54455331); bytes.putInt(number);
       bytes.order(ByteOrder.LITTLE_ENDIAN);
       for (short sample : output) bytes.putShort(sample);
+      // Preserve short scheduling delays instead of dropping every block while
+      // the Flutter main thread is busy. Never block the audio capture thread.
+      if (!pendingFrames.offer(packet)) {
+        pendingFrames.poll();
+        pendingFrames.offer(packet);
+      }
+      postFrames();
+    }
+    private void postFrames() {
+      if (!running || !posting.compareAndSet(false, true)) return;
       main.post(() -> {
         try {
-          if (running && capture == this && sink != null) sink.success(packet);
-        } finally { posting.set(false); }
+          if (!running || capture != this || sink == null) {
+            pendingFrames.clear(); return;
+          }
+          // Bound one callback so UI work can still run between deliveries.
+          for (int i = 0; i < 4 && running; i++) {
+            byte[] packet = pendingFrames.poll();
+            if (packet == null) break;
+            sink.success(packet);
+          }
+        } finally {
+          posting.set(false);
+          if (running && !pendingFrames.isEmpty()) postFrames();
+        }
       });
     }
     @Override public void run() {

@@ -48,7 +48,9 @@ function harness(){
       if(url.endsWith('/leave'))return reply({left:true});
       throw Error('unexpected');
     }});
-  return {elements,calls,scheduled,send,get context(){return context;},get aborted(){return aborted;}};
+  const tick=(ms)=>{const entry=[...timers].find(([,v])=>v.ms===ms);
+    assert.ok(entry,'scheduled timer '+ms);timers.delete(entry[0]);entry[1].fn();};
+  return {elements,calls,scheduled,send,tick,get context(){return context;},get aborted(){return aborted;}};
 }
 const settle=()=>new Promise(setImmediate);
 test('direct PCM uses authenticated HTTP, handles split header/packet, plays only after authority',async()=>{
@@ -61,24 +63,50 @@ test('direct PCM uses authenticated HTTP, handles split header/packet, plays onl
   assert.ok(h.calls.some(c=>c.url.endsWith('/status')));
   const p=packet(20);h.send(p.subarray(0,100));await settle();assert.equal(h.scheduled.length,0);
   h.send(p.subarray(100));await settle();assert.equal(h.scheduled.length,0);
-  for(let i=21;i<24;i++){h.send(packet(i));await settle();}
-  assert.equal(h.scheduled.length,1);
+  for(let i=21;i<43;i++){h.send(packet(i));await settle();}
+  h.tick(20);assert.equal(h.scheduled.length,0);
+  h.send(packet(43));await settle();h.tick(20);
+  assert.ok(h.scheduled.length>=3);
+  const count=h.scheduled.length;
+  for(let i=1;i<count;i++)assert.ok(Math.abs(h.scheduled[i].t-h.scheduled[i-1].t-0.04)<1e-8);
   assert.equal(h.scheduled[0].value,0.5);
   h.elements.mute.listeners.click();assert.equal(h.scheduled[0].node.stopped,true);
-  h.send(packet(24));await settle();assert.equal(h.scheduled.length,1);
+  h.send(packet(44));await settle();h.tick(20);assert.equal(h.scheduled.length,count);
   h.elements.leave.listeners.click();await settle();
   assert.equal(h.aborted,true);assert.equal(h.context.state,'closed');
   assert.ok(h.calls.some(c=>c.url.endsWith('/leave')));
 });
-test('burst frames bounded to latest eight and schedule horizon',async()=>{
+test('ordinary TCP bursts are retained, playback contiguous despite uneven arrival',async()=>{
   const h=harness();h.elements.join.listeners.click();await settle();
   h.send(Uint8Array.from([0x54,0x45,0x53,0x50]));await settle();
   const burst=new Uint8Array(968*40);
   for(let i=0;i<40;i++)burst.set(packet(i),968*i);
-  h.send(burst);await settle();assert.ok(h.scheduled.length<=2);
+  h.send(burst);await settle();h.tick(20);
+  assert.equal(h.scheduled.length,4);
+  h.context.currentTime=1.12;h.tick(20);
+  assert.ok(h.scheduled.length>4);
+  for(let i=1;i<h.scheduled.length;i++)
+    assert.ok(Math.abs(h.scheduled[i].t-h.scheduled[i-1].t-0.04)<1e-8);
+  h.tick(1000);await settle();
+  assert.match(h.elements.metrics.textContent,/dropped: 0 · missing: 0 · rebuffer: 0/);
   h.elements.leave.listeners.click();await settle();
 });
-
+test('short sequence gaps concealed; underrun re-buffers and overflow remains bounded',async()=>{
+  const h=harness();h.elements.join.listeners.click();await settle();
+  h.send(Uint8Array.from([0x54,0x45,0x53,0x50]));await settle();
+  const burst=new Uint8Array(968*24);
+  for(let i=0;i<24;i++)burst.set(packet(i<12?i:i+2),968*i);
+  h.send(burst);await settle();h.tick(20);
+  h.context.currentTime=2;h.tick(20);
+  h.tick(1000);await settle();
+  assert.match(h.elements.metrics.textContent,/missing: 2 · rebuffer: 1/);
+  const huge=new Uint8Array(968*100);
+  for(let i=0;i<100;i++)huge.set(packet(26+i),968*i);
+  h.send(huge);await settle();h.tick(20);h.tick(1000);await settle();
+  assert.match(h.elements.metrics.textContent,/dropped: [1-9][0-9]*/);
+  assert.ok(Number(h.elements.metrics.textContent.match(/queue: (\d+) ms/)[1])<=640);
+  h.elements.leave.listeners.click();await settle();
+});
 test('opt-in local test beep works without network or guest audio',async()=>{
   const h=harness();
   assert.equal(h.elements.speakerTest.hidden,false);

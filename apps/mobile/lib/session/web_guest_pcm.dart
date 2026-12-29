@@ -43,12 +43,12 @@ const webGuestPcmJs = r'''
   }
   function resetAudio(s){
     for(const node of s.nodes){try{node.stop();}catch(_){}}
-    s.nodes.clear(); s.nextTime=0; s.batchCount=0;
+    s.nodes.clear(); s.nextTime=0; s.queue.length=0; s.lastSeq=null; s.lastSample=0;
   }
   function stop(s,message){
     if(active!==s)return;
     active=null; s.authorized=false;
-    clearTimeout(s.poll); clearTimeout(s.openTimer);
+    clearTimeout(s.poll); clearTimeout(s.openTimer); clearTimeout(s.pumpTimer);
     s.controller?.abort(); resetAudio(s);
     if(s.context)void s.context.close().catch(()=>{});
     release(s);
@@ -56,27 +56,73 @@ const webGuestPcmJs = r'''
     pinLabel.hidden=hasInvite;leave.hidden=mute.hidden=play.hidden=diagnostics.hidden=true;
     say(message);
   }
-  function schedule(s,frame){
+  // A bounded jitter queue separates network burst timing from audio-clock timing.
+  // 24 x 10 ms startup reserve; contiguous 40 ms buffers scheduled 180 ms ahead.
+  const startFrames=24, maxFrames=64, blockFrames=4;
+  function enqueue(s,frame){
     const view=new DataView(frame.buffer,frame.byteOffset,frame.byteLength);
+    const samples=new Float32Array(480);
     let peak=0;
-    for(let i=0;i<480;i++)peak=Math.max(peak,Math.abs(view.getInt16(8+i*2,true)));
+    for(let i=0;i<480;i++){
+      const v=view.getInt16(8+i*2,true);peak=Math.max(peak,Math.abs(v));samples[i]=v/32768;
+    }
     s.peak=Math.max(s.peak,peak);
     if(active!==s || !s.authorized || s.localMuted || s.hostMuted ||
        s.context.state!=='running')return;
-    // Batch four 10-ms blocks into one playback buffer. Avoid tiny
-    // independently scheduled nodes repeatedly underrunning the device.
-    for(let i=0;i<480;i++)s.batch[s.batchCount*480+i]=view.getInt16(8+i*2,true)/32768;
-    if(++s.batchCount<4)return;
-    s.batchCount=0;
+    const seq=view.getUint32(4);
+    if(s.lastSeq!==null){
+      const delta=(seq-s.lastSeq)>>>0;
+      if(delta===0 || delta>=0x80000000){s.dropped++;return;}
+      const gap=delta-1;
+      s.missing+=gap;
+      if(gap>5){s.dropped+=s.queue.length;resetAudio(s);s.rebuffers++;}
+      else if(gap){
+        // Short lost blocks: interpolate smoothly toward the next block, instead
+        // of hard jumps or compressing away the missing time.
+        const total=gap*480;
+        for(let j=0;j<gap;j++){
+          const fill=new Float32Array(480);
+          for(let i=0;i<480;i++){
+            const t=(j*480+i+1)/(total+1);
+            fill[i]=s.lastSample*(1-t)+samples[0]*t;
+          }
+          s.queue.push(fill);
+        }
+      }
+    }
+    s.lastSeq=seq;s.lastSample=samples[479];s.queue.push(samples);
+    if(s.queue.length>maxFrames){
+      // Retire stale history rather than build seconds of lag.
+      const excess=s.queue.length-startFrames;
+      s.queue.splice(0,excess);s.dropped+=excess;
+    }
+  }
+  function pump(s){
+    if(active!==s)return;
+    s.pumpTimer=setTimeout(()=>pump(s),20);
+    if(!s.authorized || s.localMuted || s.hostMuted || s.context.state!=='running'){
+      if(s.queue.length || s.nextTime)resetAudio(s);
+      return;
+    }
     const now=s.context.currentTime;
-    if(s.nextTime>now+0.18){s.dropped+=4;return;}
-    if(s.nextTime<now+0.015)s.nextTime=now+0.060;
-    const buffer=s.context.createBuffer(1,1920,48000);
-    buffer.getChannelData(0).set(s.batch);
-    const node=s.context.createBufferSource();
-    node.buffer=buffer;node.connect(s.gain);
-    s.nodes.add(node);node.onended=()=>s.nodes.delete(node);
-    node.start(s.nextTime);s.nextTime+=0.040;s.scheduled+=4;
+    if(s.nextTime && s.nextTime<now+0.005){
+      // A real underrun: rebuild the reserve rather than repeatedly starting
+      // individual short, clicking buffers after each packet arrival.
+      s.nextTime=0;s.rebuffers++;
+    }
+    if(!s.nextTime){
+      if(s.queue.length<startFrames)return;
+      s.nextTime=now+0.040;
+    }
+    while(s.queue.length>=blockFrames && s.nextTime<now+0.180){
+      const buffer=s.context.createBuffer(1,480*blockFrames,48000);
+      const channel=buffer.getChannelData(0);
+      for(let i=0;i<blockFrames;i++)channel.set(s.queue.shift(),i*480);
+      const node=s.context.createBufferSource();
+      node.buffer=buffer;node.connect(s.gain);
+      s.nodes.add(node);node.onended=()=>s.nodes.delete(node);
+      node.start(s.nextTime);s.nextTime+=0.040;s.scheduled+=blockFrames;
+    }
   }
   function consume(s,chunk){
     // TCP can split or combine arbitrary packet boundaries.
@@ -93,8 +139,7 @@ const webGuestPcmJs = r'''
       const frame=bytes.subarray(at,at+968), view=new DataView(frame.buffer,frame.byteOffset,968);
       if(view.getUint32(0)!==0x54455331)throw Error('invalid_packet');
       s.received++;s.lastFrame=Date.now();
-      // Discard older frames from a burst, even if the output queue is empty.
-      if(frames-i>8)s.dropped++;else schedule(s,frame);
+      enqueue(s,frame);
       at+=968;
     }
     s.pending=bytes.slice(at);
@@ -112,7 +157,8 @@ const webGuestPcmJs = r'''
       mute.hidden=!allowed; diagnostics.hidden=!allowed;
       play.hidden=!allowed || s.context.state==='running';
       metrics.textContent='Direct TCP · PCM packets: '+s.received+' · scheduled: '+s.scheduled+
-        ' · signal peak: '+s.peak+'/32768 · dropped: '+s.dropped+' · output: '+s.context.state;
+        ' · signal peak: '+s.peak+'/32768 · dropped: '+s.dropped+' · missing: '+s.missing+
+        ' · rebuffer: '+s.rebuffers+' · queue: '+(s.queue.length*10)+' ms · output: '+s.context.state;
       s.peak=0;
       if(allowed){
         if(!s.hostMuted && Date.now()-s.lastFrame>6000){
@@ -120,7 +166,7 @@ const webGuestPcmJs = r'''
         }
         say(s.hostMuted?'The guide has muted the microphone.':s.localMuted?'Your audio is muted.':
           s.context.state!=='running'?'Connected · tap Play audio.':
-          s.received?'Connected · direct hotspot audio.':'Connected · waiting for microphone frames…');
+          s.nextTime?'Connected · direct hotspot audio.':'Connected · buffering microphone audio…');
       }else say('Opening direct audio stream…');
     }catch(e){
       if(active!==s)return;
@@ -159,10 +205,10 @@ const webGuestPcmJs = r'''
     catch(_){say('Browser audio could not start. Try Chrome.');return;}
     const gain=context.createGain();gain.gain.value=Number(volume.value)/100;gain.connect(context.destination);
     const s={context,gain,nodes:new Set(),pending:new Uint8Array(0),nextTime:0,
-      batch:new Float32Array(1920),batchCount:0,peak:0,scheduled:0,
+      queue:[],lastSeq:null,lastSample:0,peak:0,scheduled:0,missing:0,rebuffers:0,
       header:false,authorized:false,hostMuted:false,localMuted:false,received:0,
       dropped:0,failures:0,lastFrame:Date.now()};
-    active=s;join.hidden=pinLabel.hidden=true;leave.hidden=false;
+    active=s;pump(s);join.hidden=pinLabel.hidden=true;leave.hidden=false;
     mute.textContent='Mute my audio';
     say('Joining guide · direct hotspot mode…');
     try{

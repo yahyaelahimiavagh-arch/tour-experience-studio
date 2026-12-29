@@ -434,7 +434,7 @@ class LanRoomServer {
   }
 
   // Authenticated, binary HTTP body on the same TCP path that serves the page.
-  // Drop frames while a previous flush is outstanding; never queue live history.
+  // Coalesce 10 ms packets into a bounded live queue, never unbounded history.
   Future<void> _streamBrowserAudio(HttpRequest request, String id) async {
     final token = _bearer(request);
     authority.heartbeat(id, token);
@@ -446,6 +446,8 @@ class LanRoomServer {
     final response = request.response;
     final finished = Completer<void>();
     StreamSubscription<Uint8List>? subscription;
+    Timer? sender;
+    final queued = <Uint8List>[];
     var busy = true;
     void finish() { if (!finished.isCompleted) finished.complete(); }
     _directStreams[id] = finish;
@@ -461,20 +463,34 @@ class LanRoomServer {
       _onChange();
       busy = false;
       subscription = source.browserPcmFrames.listen((bytes) {
-        if (finished.isCompleted || busy || !authority.canStream(id) ||
-            bytes.length != pcmPacketBytes) return;
+        if (finished.isCompleted || bytes.length != pcmPacketBytes) return;
+        if (!authority.canStream(id)) { queued.clear(); return; }
+        if (queued.length >= 20) queued.removeAt(0);
+        queued.add(bytes);
+      }, onError: (Object _) => finish(), onDone: finish);
+      // One TCP flush for roughly four blocks, not one flush per 10 ms block.
+      // A slow receiver gets at most 200 ms of unsent audio.
+      sender = Timer.periodic(const Duration(milliseconds: 40), (_) {
+        if (finished.isCompleted) return;
+        if (!authority.canStream(id)) { queued.clear(); return; }
+        if (busy || queued.isEmpty) return;
+        final batch = BytesBuilder(copy: false);
+        for (final packet in queued) { batch.add(packet); }
+        queued.clear();
         busy = true;
         try {
-          response.add(bytes);
-          unawaited(response.flush().timeout(const Duration(milliseconds: 350)).then<void>(
+          response.add(batch.takeBytes());
+          unawaited(response.flush().timeout(const Duration(milliseconds: 500)).then<void>(
             (_) { busy = false; }, onError: (Object _, StackTrace __) => finish()));
         } on Object { finish(); }
-      }, onError: (Object _) => finish(), onDone: finish);
+      });
       await finished.future;
     } on Object {
       // The HTTP body may already be sent; retire rather than writing JSON.
     } finally {
       finish();
+      sender?.cancel();
+      queued.clear();
       await subscription?.cancel();
       _directStreams.remove(id);
       await _remove(id);
