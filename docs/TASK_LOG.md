@@ -218,3 +218,17 @@ PR #15 merged at `ec5eb97c16d05fcc46ee0be98d7f3e0abe00dbc7`. CI run 52148149660 
 See [field plan](architecture/core-integration-04.md). No package, signing, service spending, real traveler trial or store release.
 
 PR #16 merged at `c030c2e4968e59db4f2e82ade9abfa37c289f6b2`. CI run 52149464033 passed both jobs: Flutter analyzer no issues, 131 Dart tests passed (5 new role-entry/passive guide, duplicate-hash/withdrawal, cancellation and preflight display tests), host capture/JNI/native DSP checks, Android Java source compilation, filename guard, two Python manifest/Gradle policy tests and actual disposable Flutter 3.50.4 Android source template generation with five required plugin metadata resolutions. Temporary stage deleted; no Gradle/NDK build, signing, APK/AAB/IPA, installed runner or physical evidence. Native PCM remains Android-only candidate; host receiver delivery feedback, capacity, iOS, online mixed program, real map, QR scanning, language/accessibility and production security/store readiness remain open. Next field gate requires explicit owner approval of a narrowly scoped Android debug test package; otherwise continue source-only work, no package without authorization.
+
+## Roadmap v1.3 — owner-approved resilience and dual-path extension (2026-12-29)
+
+Owner reports the current local audio pilot plays speech over both ordinary Wi-Fi and Android hotspot. Qualitative observation only: prolonged audio quality, measured latency, range, battery, background/lock, guest compatibility and capacity remain open. The owner approved adding authorized backup/co-admin takeover, simultaneous online + offline playback, and conditional relay/mesh coverage extension to the master plan. This is a roadmap-only change, not a feature implementation or new build.
+
+| Gate | Status | Next acceptance action |
+|---|---|---|
+| STAB-01 | Next field gate | WEB-07 reliability candidate: 15-minute local runs, background, reconnect, controls, latency and battery evidence. |
+| STAB-02 | Planned | Incremental real-device 5/10/20/30 target stages, cross-platform, range and measured safe limits. |
+| RES-01/02 | Planned | Explicit scoped co-admin role and single-authority takeover; shared-LAN and lost-hotspot physical cases. |
+| HYB-01/02 | Planned | Simultaneous independent local and secured remote paths, WAN disruption/recovery, costs and opt-in policy. |
+| MESH-01/02 | Conditional / planned | Compare real topology feasibility before any authorized bounded relay implementation; demonstrate measurable range gain and no voice regression. |
+
+No code changes, APK packaging, production release or spending in this documentation update. See [Master Plan v1.3](../MASTER_PLAN.md#resilient-tour-delivery-extension--approved-roadmap-not-implemented).
