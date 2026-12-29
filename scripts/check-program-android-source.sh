@@ -23,5 +23,5 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 src="$root/apps/mobile/plugins/tes_program_audio/android/src/main/java/org/tourexperience/studio/program"
 javac -source 8 -target 8 -Xlint:-options -cp "$android_sdk/platforms/android-36/android.jar:$embedding" \
-  -d "$tmp" "$src/NativeProgram.java" "$src/TesProgramAudioPlugin.java"
+  -d "$tmp" "$src/NativeProgram.java" "$src/TesProgramAudioPlugin.java" "$src/GuideAudioService.java"
 echo "PASS: Android plugin Java source compiled against SDK and Flutter embedding; no app/NDK build or device test."

@@ -4,6 +4,8 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
 import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
@@ -36,18 +38,59 @@ public final class TesProgramAudioPlugin implements FlutterPlugin, ActivityAware
   private static final int RATE = 48000, SAMPLES = 480, PCM_BYTES = 960, PACKET_BYTES = 968;
   private static final int MAX_HARDWARE_FRAMES = RATE / 4;
   private final Handler main = new Handler(Looper.getMainLooper());
-  private MethodChannel methods;
+  private MethodChannel methods, guideMethods;
   private EventChannel events;
   private EventChannel.EventSink sink;
   private Activity activity;
   private Context context;
   private Application application;
   private Capture capture;
+  private Capture backgroundCapture;
   private Playback playback;
 
   @Override public void onAttachedToEngine(FlutterPluginBinding binding) {
     context = binding.getApplicationContext();
     methods = new MethodChannel(binding.getBinaryMessenger(), "tes/program_audio");
+    guideMethods = new MethodChannel(binding.getBinaryMessenger(), "tes/guide_background");
+    guideMethods.setMethodCallHandler((call, result) -> {
+      try {
+        switch (call.method) {
+          case "prepare": result.success(GuideAudioService.prepare(activity)); return;
+          case "start":
+            // Bind this explicitly started service to the exact active capture.
+            backgroundCapture = capture != null && capture.running ? capture : null;
+            GuideAudioService.start(activity, result, () -> {
+              if (backgroundCapture != null) backgroundCapture.stop();
+              backgroundCapture = null;
+              if (guideMethods != null) guideMethods.invokeMethod("stopped", null);
+            });
+            return;
+          case "stop":
+            if (backgroundCapture != null) backgroundCapture.stop();
+            backgroundCapture = null;
+            GuideAudioService.stop(context, false); result.success(null); return;
+          case "share":
+            if (activity == null) throw new IllegalStateException("Visible guide required");
+            final String invitation = call.argument("invitation");
+            if (invitation == null || invitation.length() > 256) throw new IllegalArgumentException("Invalid invitation");
+            final Uri uri = Uri.parse(invitation);
+            if (!"http".equals(uri.getScheme()) || uri.getHost() == null ||
+                !"/room".equals(uri.getPath()) || uri.getPort() < 1 || uri.getPort() > 65535 ||
+                uri.getQuery() != null || uri.getUserInfo() != null || uri.getFragment() == null ||
+                !uri.getFragment().matches("[a-f0-9]{32}")) {
+              throw new IllegalArgumentException("Invalid invitation");
+            }
+            // Explicit user action; the OS chooser decides the destination.
+            Intent share = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, invitation);
+            activity.startActivity(Intent.createChooser(share, "Share tour invitation"));
+            result.success(null); return;
+          default: result.notImplemented();
+        }
+      } catch (RuntimeException failure) {
+        result.error("guide_service_unavailable", "Guide notification unavailable", null);
+      }
+    });
     events = new EventChannel(binding.getBinaryMessenger(), "tes/program_frames");
     methods.setMethodCallHandler(this);
     events.setStreamHandler(this);
@@ -55,6 +98,9 @@ public final class TesProgramAudioPlugin implements FlutterPlugin, ActivityAware
   @Override public void onDetachedFromEngine(FlutterPluginBinding binding) {
     stopAll();
     sink = null;
+    GuideAudioService.stop(context, false);
+    guideMethods.setMethodCallHandler(null);
+    guideMethods = null;
     methods.setMethodCallHandler(null);
     events.setStreamHandler(null);
     detachActivity();
@@ -67,6 +113,7 @@ public final class TesProgramAudioPlugin implements FlutterPlugin, ActivityAware
     application.registerActivityLifecycleCallbacks(this);
   }
   private void detachActivity() {
+    GuideAudioService.stop(context, true);
     stopAll();
     if (application != null) application.unregisterActivityLifecycleCallbacks(this);
     application = null;
@@ -75,9 +122,15 @@ public final class TesProgramAudioPlugin implements FlutterPlugin, ActivityAware
   @Override public void onDetachedFromActivityForConfigChanges() { detachActivity(); }
   @Override public void onReattachedToActivityForConfigChanges(ActivityPluginBinding binding) { onAttachedToActivity(binding); }
   @Override public void onDetachedFromActivity() { detachActivity(); }
-  @Override public void onActivityPaused(Activity a) { if (a == activity) stopAll(); }
-  @Override public void onActivityStopped(Activity a) { if (a == activity) stopAll(); }
-  @Override public void onActivityDestroyed(Activity a) { if (a == activity) stopAll(); }
+  private void stopForegroundOnlyAudio() {
+    stopPlayback();
+    // Never preserve native capture based on activity state alone. The
+    // matching guide notification must have started successfully.
+    if (capture != backgroundCapture || !GuideAudioService.isReady()) stopCapture();
+  }
+  @Override public void onActivityPaused(Activity a) { if (a == activity) stopForegroundOnlyAudio(); }
+  @Override public void onActivityStopped(Activity a) { if (a == activity) stopForegroundOnlyAudio(); }
+  @Override public void onActivityDestroyed(Activity a) { if (a == activity) { GuideAudioService.stop(context, true); stopAll(); } }
   @Override public void onActivityCreated(Activity a, Bundle state) {}
   @Override public void onActivityStarted(Activity a) {}
   @Override public void onActivityResumed(Activity a) {}
@@ -85,7 +138,7 @@ public final class TesProgramAudioPlugin implements FlutterPlugin, ActivityAware
 
   @Override public void onListen(Object arguments, EventChannel.EventSink events) { sink = events; }
   @Override public void onCancel(Object arguments) { sink = null; stopCapture(); }
-  private void stopCapture() { if (capture != null) capture.stop(); }
+  private void stopCapture() { if (capture != null) capture.stop(); backgroundCapture = null; }
   private void stopPlayback() { if (playback != null) playback.stop(); }
   private void stopAll() { stopCapture(); stopPlayback(); }
 
@@ -146,13 +199,14 @@ public final class TesProgramAudioPlugin implements FlutterPlugin, ActivityAware
       switch (call.method) {
         case "startCapture":
           foreground(); idle();
-          if (!NativeProgram.AVAILABLE) throw new IllegalStateException("Native mixer not loaded");
+          final boolean microphoneOnly = Boolean.TRUE.equals(call.argument("microphoneOnly"));
+          if (!microphoneOnly && !NativeProgram.AVAILABLE) throw new IllegalStateException("Native mixer not loaded");
           if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             activity.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 734);
             result.error("permission_requested", "Grant microphone permission then start again", null);
             return; // No capture is started from permission callbacks.
           }
-          capture = new Capture();
+          capture = new Capture(microphoneOnly);
           capture.start();
           result.success(profile());
           return;
@@ -196,25 +250,31 @@ public final class TesProgramAudioPlugin implements FlutterPlugin, ActivityAware
 
   private final class Capture implements Runnable {
     final AudioRecord record;
+    final boolean microphoneOnly;
     final Object lock = new Object();
     final AtomicBoolean posting = new AtomicBoolean(false);
+    final ArrayBlockingQueue<byte[]> pendingFrames = new ArrayBlockingQueue<>(12);
     final short[] mic = new short[SAMPLES], output = new short[SAMPLES];
     long handle;
     int sequence;
     volatile boolean running = true, done = false;
 
-    Capture() {
+    Capture(boolean microphoneOnly) {
+      this.microphoneOnly = microphoneOnly;
       int min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
       if (min <= 0 || min > MAX_HARDWARE_FRAMES * 2) throw new IllegalStateException("Unsupported capture buffer");
-      AudioRecord candidate = new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, RATE,
+      AudioRecord candidate = new AudioRecord(microphoneOnly ? MediaRecorder.AudioSource.MIC :
+          MediaRecorder.AudioSource.VOICE_COMMUNICATION, RATE,
           AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 4 * PCM_BYTES));
       if (candidate.getState() != AudioRecord.STATE_INITIALIZED || candidate.getSampleRate() != RATE ||
           candidate.getChannelCount() != 1 || candidate.getAudioFormat() != AudioFormat.ENCODING_PCM_16BIT ||
           candidate.getBufferSizeInFrames() > MAX_HARDWARE_FRAMES) {
         candidate.release(); throw new IllegalStateException("Typed capture profile unavailable");
       }
-      handle = NativeProgram.create();
-      if (handle == 0) { candidate.release(); throw new IllegalStateException("Program mixer unavailable"); }
+      if (!microphoneOnly) {
+        handle = NativeProgram.create();
+        if (handle == 0) { candidate.release(); throw new IllegalStateException("Program mixer unavailable"); }
+      }
       record = candidate;
     }
     void start() {
@@ -224,7 +284,7 @@ public final class TesProgramAudioPlugin implements FlutterPlugin, ActivityAware
         new Thread(this, "TES-pcm-capture").start();
       } catch (RuntimeException | LinkageError failure) {
         running = false;
-        try { record.release(); } finally { synchronized (lock) { NativeProgram.destroy(handle); handle = 0; } done = true; }
+        try { record.release(); } finally { synchronized (lock) { if (handle != 0) NativeProgram.destroy(handle); handle = 0; } done = true; }
         throw failure;
       }
     }
@@ -265,17 +325,37 @@ public final class TesProgramAudioPlugin implements FlutterPlugin, ActivityAware
       try { record.stop(); } catch (RuntimeException ignored) {}
     }
     private void emit(int number) {
-      // One pending main-thread delivery, bounded when Flutter is slow.
-      if (!running || !posting.compareAndSet(false, true)) return;
+      if (!running) return;
       byte[] packet = new byte[PACKET_BYTES];
       ByteBuffer bytes = ByteBuffer.wrap(packet);
       bytes.putInt(0x54455331); bytes.putInt(number);
       bytes.order(ByteOrder.LITTLE_ENDIAN);
       for (short sample : output) bytes.putShort(sample);
+      // Preserve short scheduling delays instead of dropping every block while
+      // the Flutter main thread is busy. Never block the audio capture thread.
+      if (!pendingFrames.offer(packet)) {
+        pendingFrames.poll();
+        pendingFrames.offer(packet);
+      }
+      postFrames();
+    }
+    private void postFrames() {
+      if (!running || !posting.compareAndSet(false, true)) return;
       main.post(() -> {
         try {
-          if (running && capture == this && sink != null) sink.success(packet);
-        } finally { posting.set(false); }
+          if (!running || capture != this || sink == null) {
+            pendingFrames.clear(); return;
+          }
+          // Bound one callback so UI work can still run between deliveries.
+          for (int i = 0; i < 4 && running; i++) {
+            byte[] packet = pendingFrames.poll();
+            if (packet == null) break;
+            sink.success(packet);
+          }
+        } finally {
+          posting.set(false);
+          if (running && !pendingFrames.isEmpty()) postFrames();
+        }
       });
     }
     @Override public void run() {
@@ -292,7 +372,8 @@ public final class TesProgramAudioPlugin implements FlutterPlugin, ActivityAware
           if (!running) break;
           synchronized (lock) {
             if (!running) break;
-            if (!NativeProgram.render(handle, mic, output)) throw new IllegalStateException("Render failed");
+            if (microphoneOnly) System.arraycopy(mic, 0, output, 0, SAMPLES);
+            else if (!NativeProgram.render(handle, mic, output)) throw new IllegalStateException("Render failed");
           }
           emit(sequence++);
         }

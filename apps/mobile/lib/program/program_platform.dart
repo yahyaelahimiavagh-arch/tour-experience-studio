@@ -15,12 +15,14 @@ class ProgramPlatform {
   const ProgramPlatform({
     this.methods = const MethodChannel('tes/program_audio'),
     this.events = const EventChannel('tes/program_frames'),
+    this.microphoneOnly = false,
   });
   final MethodChannel methods;
   final EventChannel events;
+  final bool microphoneOnly;
 
   Future<void> startCapture() async {
-    final profile = await methods.invokeMapMethod<String, dynamic>('startCapture');
+    final profile = await methods.invokeMapMethod<String, dynamic>('startCapture', {'microphoneOnly': microphoneOnly});
     if (profile?['rate'] != 48000 || profile?['channels'] != 1 || profile?['bits'] != 16) {
       throw const FormatException('Unexpected native PCM capture profile');
     }
