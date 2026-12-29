@@ -11,6 +11,7 @@ import '../coordination/coordination_models.dart';
 import '../media/lan_signaling.dart';
 import 'room_authority.dart';
 import 'web_guest_page.dart';
+import 'web_guest_pcm.dart';
 import '../visual/visual_room.dart';
 import '../visual/voice_priority.dart';
 import '../visual/still_media.dart';
@@ -118,6 +119,11 @@ String _id(Object? value) {
 
 /// Media port for dependency inversion and loopback protocol tests.
 /// The real adapter creates one WebRTC peer per approved guest.
+/// Explicit receive-only native PCM source for trusted-LAN HTTP guests.
+abstract interface class BrowserPcmSource {
+  Stream<Uint8List> get browserPcmFrames;
+}
+
 abstract interface class RoomHostMedia {
   Future<String> offer(String memberId, void Function(ConnectionStatus) onConnection);
   Future<void> accept(String memberId, String answer);
@@ -143,6 +149,9 @@ class LanRoomServer {
   bool _closed = false;
   final String browserPin = Random.secure().nextInt(1000000).toString().padLeft(6, '0');
   final Set<String> _browserMembers = {};
+  final Set<String> _directMembers = {};
+  final Map<String, void Function()> _directStreams = {};
+  bool get supportsBrowserPcm => audioMode == RoomAudioMode.pcmProgram && media is BrowserPcmSource;
   DateTime? _pinWindow;
   int _pinFailures = 0;
 
@@ -205,6 +214,8 @@ class LanRoomServer {
   Future<void> _remove(String id) async {
     authority.remove(id);
     _browserMembers.remove(id);
+    _directMembers.remove(id);
+    _directStreams.remove(id)?.call();
     coordination?.removeGuest(id);
     // Invalidate optional video without delaying audio peer removal.
     final removeVideo = visual?.removeGuest(id);
@@ -231,12 +242,20 @@ class LanRoomServer {
     final role = body['role'];
     if (role is! String) throw const RoomFault(400, 'role_required');
     final browser = body['browser'] == true;
-    if (browser && audioMode != RoomAudioMode.rtcAudio) {
+    if (browser && audioMode != RoomAudioMode.rtcAudio && !supportsBrowserPcm) {
       throw const RoomFault(400, 'browser_voice_only');
     }
     final credentials = authority.join(browser ? _joinToken(request) : _bearer(request), role: role);
     if (browser) _browserMembers.add(credentials.memberId);
     _onChange();
+    if (browser && supportsBrowserPcm) {
+      _directMembers.add(credentials.memberId);
+      return {
+        'version': _protocol, 'audioMode': audioMode.name, 'transport': 'httpPcm',
+        'sessionId': credentials.sessionId, 'memberId': credentials.memberId,
+        'memberToken': credentials.token,
+      };
+    }
     try {
       final offer = await media.offer(credentials.memberId, (state) {
         authority.setConnection(credentials.memberId, state);
@@ -290,6 +309,7 @@ class LanRoomServer {
     if (action == 'answer' && request.method == 'POST') {
       // Validate token before consuming and applying the media description.
       authority.heartbeat(id, token);
+      if (_directMembers.contains(id)) throw const RoomFault(409, 'browser_audio_stream_required');
       final body = await _jsonBody(request);
       final answer = _sdp(body['answer']);
       authority.beginAnswer(id, token);
@@ -413,6 +433,54 @@ class LanRoomServer {
     return {'accepted': true};
   }
 
+  // Authenticated, binary HTTP body on the same TCP path that serves the page.
+  // Drop frames while a previous flush is outstanding; never queue live history.
+  Future<void> _streamBrowserAudio(HttpRequest request, String id) async {
+    final token = _bearer(request);
+    authority.heartbeat(id, token);
+    if (!supportsBrowserPcm || !_directMembers.contains(id) ||
+        _directStreams.containsKey(id)) throw const RoomFault(409, 'stream_unavailable');
+    authority.beginAnswer(id, token);
+    if (!authority.completeAnswer(id)) throw const RoomFault(410, 'member_expired');
+    final source = media as BrowserPcmSource;
+    final response = request.response;
+    final finished = Completer<void>();
+    StreamSubscription<Uint8List>? subscription;
+    var busy = true;
+    void finish() { if (!finished.isCompleted) finished.complete(); }
+    _directStreams[id] = finish;
+    try {
+      response.headers.contentType = ContentType.binary;
+      response.bufferOutput = false;
+      // TESP, followed by fixed TES1 packets. Flush headers even if muted.
+      response.add(const [0x54, 0x45, 0x53, 0x50]);
+      unawaited(response.done.then<void>((_) => finish(), onError: (Object _, StackTrace __) => finish()));
+      await response.flush().timeout(const Duration(seconds: 2));
+      if (finished.isCompleted || !authority.contains(id)) return;
+      authority.setConnection(id, ConnectionStatus.connected);
+      _onChange();
+      busy = false;
+      subscription = source.browserPcmFrames.listen((bytes) {
+        if (finished.isCompleted || busy || !authority.canStream(id) ||
+            bytes.length != pcmPacketBytes) return;
+        busy = true;
+        try {
+          response.add(bytes);
+          unawaited(response.flush().timeout(const Duration(milliseconds: 350)).then<void>(
+            (_) { busy = false; }, onError: (Object _, StackTrace __) => finish()));
+        } on Object { finish(); }
+      }, onError: (Object _) => finish(), onDone: finish);
+      await finished.future;
+    } on Object {
+      // The HTTP body may already be sent; retire rather than writing JSON.
+    } finally {
+      finish();
+      await subscription?.cancel();
+      _directStreams.remove(id);
+      await _remove(id);
+    }
+  }
+
   Future<void> _handle(HttpRequest request) async {
     final response = request.response;
     response.headers.contentType = ContentType.json;
@@ -435,7 +503,7 @@ class LanRoomServer {
       if (request.uri.hasQuery) throw const RoomFault(400, 'query_not_supported');
       if (request.method == 'GET' &&
           const {'/', '/room', '/room.css', '/room.js'}.contains(request.uri.path)) {
-        if (audioMode != RoomAudioMode.rtcAudio) {
+        if (audioMode != RoomAudioMode.rtcAudio && !supportsBrowserPcm) {
           throw const RoomFault(409, 'browser_voice_only');
         }
         response.headers.set('Content-Security-Policy',
@@ -457,13 +525,18 @@ class LanRoomServer {
             break;
           case '/room.js':
             response.headers.contentType = ContentType('application', 'javascript', charset: 'utf-8');
-            response.write(webGuestJs);
+            response.write(supportsBrowserPcm ? webGuestPcmJs : webGuestJs);
             break;
         }
         return;
       }
       await _expire();
       final path = request.uri.pathSegments;
+      if (request.method == 'GET' && path.length == 4 && path[0] == 'v1' &&
+          path[1] == 'members' && _hexToken(path[2]) && path[3] == 'audio') {
+        await _streamBrowserAudio(request, path[2]);
+        return;
+      }
       Map<String, dynamic> result;
       if (request.method == 'POST' && request.uri.path == '/v1/join') {
         result = await _join(request);

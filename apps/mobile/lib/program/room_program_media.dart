@@ -42,7 +42,7 @@ class _ProgramPeer {
 /// Explicit Android typed PCM candidate, not an injected WebRTC audio track.
 /// Media travels over a data-only DTLS/SCTP peer. Guests publish no data.
 /// One pending send per guest; congestion drops frames, never buffers history.
-class PcmRoomHostMedia implements TourRoomMedia {
+class PcmRoomHostMedia implements TourRoomMedia, BrowserPcmSource {
   PcmRoomHostMedia._(this._canSend, this._onChange);
   final bool Function(String) _canSend;
   final void Function() _onChange;
@@ -51,6 +51,9 @@ class PcmRoomHostMedia implements TourRoomMedia {
   final Map<String, _ProgramPeer> _peers = {};
   final Set<String> _pending = {};
   late final NativePcmProgram _source;
+  final _browserFrames = StreamController<Uint8List>.broadcast(sync: true);
+  @override
+  Stream<Uint8List> get browserPcmFrames => _browserFrames.stream;
   bool _closed = false, _muted = false, _faulted = false;
   @override
   TourProgramPort get program => _source;
@@ -65,6 +68,7 @@ class PcmRoomHostMedia implements TourRoomMedia {
       onFailure: () {
         media._faulted = true;
         media.mute(true);
+        if (!media._browserFrames.isClosed) unawaited(media._browserFrames.close());
         for (final id in media._peers.keys.toList()) {
           final entry = media._peers[id];
           if (entry != null) {
@@ -90,6 +94,7 @@ class PcmRoomHostMedia implements TourRoomMedia {
   void _frame(PcmPacket packet) {
     if (_closed || _faulted || _muted) return;
     final binary = packet.encode();
+    if (!_browserFrames.isClosed) _browserFrames.add(binary);
     final now = _now();
     for (final entry in _peers.entries.toList()) {
       final member = entry.value;
@@ -243,6 +248,9 @@ class PcmRoomHostMedia implements TourRoomMedia {
     final sourceClose = _source.close();
     try {
       for (final id in _peers.keys.toList()) { try { await remove(id); } catch (_) {} }
-    } finally { await sourceClose; }
+    } finally {
+      await sourceClose;
+      if (!_browserFrames.isClosed) await _browserFrames.close();
+    }
   }
 }

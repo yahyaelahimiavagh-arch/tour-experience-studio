@@ -1,0 +1,76 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const source = fs.readFileSync(path.resolve(__dirname,
+  '../../apps/mobile/lib/session/web_guest_pcm.dart'),'utf8').split("const webGuestPcmJs = r'''")[1].split("''';")[0];
+const id = c=>c.repeat(32);
+const packet=seq=>{const data=new Uint8Array(968);const v=new DataView(data.buffer);
+  v.setUint32(0,0x54455331);v.setUint32(4,seq);v.setInt16(8,16384,true);return data;};
+function harness(){
+  const elements={},calls=[],scheduled=[],timers=new Map(),queue=[];
+  let waiter, n=0, context, aborted=false;
+  for(const name of ['join','leave','mute','play','pin','pinLabel','status','diagnostics','metrics']){
+    elements[name]={hidden:false,listeners:{},value:name==='pin'?'123456':'',
+      addEventListener(type,fn){this.listeners[type]=fn;}};
+  }
+  class AC{
+    constructor(){context=this;this.state='suspended';this.currentTime=1;this.destination={};}
+    async resume(){this.state='running';}
+    async close(){this.state='closed';}
+    createBuffer(channels,length,rate){assert.equal(channels,1);assert.equal(rate,48000);const data=new Float32Array(length);
+      return {data,getChannelData:()=>data};}
+    createBufferSource(){return {connect(){},start(t){scheduled.push({t,value:this.buffer.data[0],node:this});},
+      stop(){this.stopped=true;}};}
+  }
+  const send=(value)=>{if(waiter){const w=waiter;waiter=null;w({value,done:false});}else queue.push(value);};
+  const reader={read(){return queue.length?Promise.resolve({value:queue.shift(),done:false}):new Promise(resolve=>{waiter=resolve;});},
+    cancel(){if(waiter){waiter({done:true});waiter=null;}return Promise.resolve();}};
+  const reply=data=>({ok:true,json:async()=>data});
+  const win={AudioContext:AC,addEventListener(){}};
+  vm.runInNewContext(source,{document:{getElementById:id=>elements[id]},window:win,
+    location:{hash:''},history:{replaceState(){}},AbortController,Date,Uint8Array,DataView,Set,Float32Array,
+    setTimeout(fn,ms){timers.set(++n,{fn,ms});return n;},clearTimeout(i){timers.delete(i);},
+    fetch:async(url,opts)=>{
+      calls.push({url,opts});
+      if(url==='/v1/join'){
+        assert.equal(opts.headers.Authorization,'Bearer 123456');
+        assert.equal(JSON.parse(opts.body).audioMode,'pcmProgram');
+        return reply({version:1,transport:'httpPcm',memberId:id('a'),memberToken:id('b'),sessionId:id('c')});
+      }
+      assert.equal(opts.headers.Authorization,'Bearer '+id('b'));
+      if(url.endsWith('/audio')){opts.signal.addEventListener('abort',()=>{aborted=true;void reader.cancel();});
+        return {ok:true,body:{getReader:()=>reader}};}
+      if(url.endsWith('/status'))return reply({sessionId:id('c'),answered:true,connection:'connected',hostMuted:false});
+      if(url.endsWith('/leave'))return reply({left:true});
+      throw Error('unexpected');
+    }});
+  return {elements,calls,scheduled,send,get context(){return context;},get aborted(){return aborted;}};
+}
+const settle=()=>new Promise(setImmediate);
+test('direct PCM uses authenticated HTTP, handles split header/packet, plays only after authority',async()=>{
+  const h=harness();
+  h.elements.join.listeners.click(); await settle();
+  assert.ok(h.calls.some(c=>c.url.endsWith('/audio')));
+  h.send(Uint8Array.from([0x54,0x45]));await settle();
+  assert.equal(h.scheduled.length,0);
+  h.send(Uint8Array.from([0x53,0x50]));await settle();
+  assert.ok(h.calls.some(c=>c.url.endsWith('/status')));
+  const p=packet(20);h.send(p.subarray(0,100));await settle();assert.equal(h.scheduled.length,0);
+  h.send(p.subarray(100));await settle();assert.equal(h.scheduled.length,1);
+  assert.equal(h.scheduled[0].value,0.5);
+  h.elements.mute.listeners.click();assert.equal(h.scheduled[0].node.stopped,true);
+  h.send(packet(21));await settle();assert.equal(h.scheduled.length,1);
+  h.elements.leave.listeners.click();await settle();
+  assert.equal(h.aborted,true);assert.equal(h.context.state,'closed');
+  assert.ok(h.calls.some(c=>c.url.endsWith('/leave')));
+});
+test('burst frames bounded to latest eight and schedule horizon',async()=>{
+  const h=harness();h.elements.join.listeners.click();await settle();
+  h.send(Uint8Array.from([0x54,0x45,0x53,0x50]));await settle();
+  const burst=new Uint8Array(968*40);
+  for(let i=0;i<40;i++)burst.set(packet(i),968*i);
+  h.send(burst);await settle();assert.ok(h.scheduled.length<=8);
+  h.elements.leave.listeners.click();await settle();
+});

@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -36,6 +38,19 @@ class FakeMedia implements RoomHostMedia {
     peers.clear();
     accepted.clear();
     closed = true;
+  }
+}
+
+class FakeBrowserPcm extends FakeMedia implements BrowserPcmSource {
+  final listening = Completer<void>();
+  late final frames = StreamController<Uint8List>.broadcast(
+    onListen: () { if (!listening.isCompleted) listening.complete(); });
+  @override
+  Stream<Uint8List> get browserPcmFrames => frames.stream;
+  @override
+  Future<void> close() async {
+    await frames.close();
+    await super.close();
   }
 }
 
@@ -141,6 +156,56 @@ void main() {
     expect(changed, contains('a=candidate:1 1 udp 123 192.168.43.2 50000 typ host'));
     expect(addLanMdnsAlternates(changed, '192.168.43.2'), changed);
     expect(addLanMdnsAlternates(sdp, '8.8.8.8'), sdp);
+  });
+
+  test('direct browser joins PCM room without creating ICE peer; HTTP audio is authenticated', () async {
+    final media = FakeBrowserPcm();
+    final server = await LanRoomServer.start(address: InternetAddress.loopbackIPv4,
+      authority: RoomAuthority(), media: media, onChange: () {}, allowLoopback: true,
+      audioMode: RoomAudioMode.pcmProgram);
+    final http = HttpClient();
+    try {
+      final request = await http.postUrl(server.invite.endpoint.replace(path: '/v1/join'));
+      request.headers.set('authorization', 'Bearer ${server.browserPin}');
+      request.headers.contentType = ContentType.json;
+      request.write(jsonEncode({'version': 1, 'role': 'guest', 'browser': true, 'audioMode': 'pcmProgram'}));
+      final response = await request.close();
+      expect(response.statusCode, 200);
+      final joined = jsonDecode(await utf8.decoder.bind(response).join()) as Map<String, dynamic>;
+      expect(joined['transport'], 'httpPcm');
+      expect(media.peers, isEmpty);
+      final id = joined['memberId'] as String, token = joined['memberToken'] as String;
+      final path = '/v1/members/$id/audio';
+      final rejected = await http.getUrl(server.invite.endpoint.replace(path: path));
+      rejected.headers.set('authorization', 'Bearer ${server.invite.token}');
+      final denied = await rejected.close();
+      expect(denied.statusCode, 401);
+      await denied.drain<void>();
+      final open = await http.getUrl(server.invite.endpoint.replace(path: path));
+      open.headers.set('authorization', 'Bearer $token');
+      final stream = await open.close().timeout(const Duration(seconds: 3));
+      expect(stream.statusCode, 200);
+      final received = BytesBuilder();
+      final enough = Completer<void>();
+      final sub = stream.listen((data) {
+        received.add(data);
+        if (received.length >= 4 + pcmPacketBytes && !enough.isCompleted) enough.complete();
+      });
+      await media.listening.future.timeout(const Duration(seconds: 3));
+      final packet = PcmPacket(92, Uint8List(pcmBytes)).encode();
+      media.frames.add(packet);
+      await enough.future.timeout(const Duration(seconds: 3));
+      final bytes = received.takeBytes();
+      expect(bytes.sublist(0, 4), [0x54, 0x45, 0x53, 0x50]);
+      expect(PcmPacket.decode(Uint8List.fromList(bytes.sublist(4))).sequence, 92);
+      expect(server.authority.guests.single.connection, ConnectionStatus.connected);
+      expect(await rawPost(server.invite.endpoint, '/v1/members/$id/leave', token, {}), 200);
+      await sub.cancel();
+      expect(server.authority.guests, isEmpty);
+    } finally {
+      http.close(force: true);
+      await server.close();
+    }
   });
 
   test('multi-guest independent authorization, duplicate answer, leave and rejoin', () async {

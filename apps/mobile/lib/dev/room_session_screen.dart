@@ -75,6 +75,8 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // The Android guide's first hotspot pilot defaults to direct PCM/HTTP.
+    if (_pcmOption && widget.role == SessionRole.director) _pcmTrial = true;
     // Keep the role-specific pilot entry passive until the guide requests a scan.
     if (widget.role == null && _directorRole) unawaited(_findInterfaces());
   }
@@ -379,12 +381,14 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
             const SizedBox(height: 16),
             if (_pcmOption)
               SwitchListTile(contentPadding: EdgeInsets.zero,
-                title: const Text('Experimental Android PCM program'),
-                subtitle: const Text('Separate encrypted data-only mode. Both phones must explicitly select it. No automatic fallback; device test required.'),
+                title: Text(_directorRole ? 'Offline hotspot (direct browser audio)' : 'Experimental Android PCM program'),
+                subtitle: Text(_directorRole
+                  ? 'Recommended for phone hotspot without internet. Keep Guide studio open. Off selects the previous WebRTC voice mode.'
+                  : 'Native PCM data-channel test receiver. Browser guests do not need this app.'),
                 value: _pcmTrial, onChanged: _busy || _closing ? null : (value) => setState(() => _pcmTrial = value)),
             if (widget.role != null && (_directorRole || _guestRole))
               Text(_audioMode == RoomAudioMode.pcmProgram
-                ? 'Program mode · mic + approved WAV candidate · maximum two listeners'
+                ? 'Offline direct audio · maximum two listeners for this pilot'
                 : 'Voice mode · microphone only · no outgoing music'),
             if (_directorRole && widget.enableTour) ...[
               Text('Director route', style: Theme.of(context).textTheme.titleLarge),
@@ -419,7 +423,7 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
                 value: _keepGuideAudio,
                 onChanged: _busy || _closing ? null : (value) => setState(() => _keepGuideAudio = value)),
             FilledButton(onPressed: _busy || _closing ? null : _start,
-              child: Text(_audioMode == RoomAudioMode.pcmProgram ? 'Start guide program' : 'Start guide microphone')),
+              child: Text(_audioMode == RoomAudioMode.pcmProgram ? 'Start offline hotspot microphone' : 'Start guide microphone')),
             ],
             if (_guestRole) ...[
             if (_directorRole) const Divider(height: 32),
@@ -444,10 +448,10 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
               const Text('Live guide notification active · room stays open while switching apps.'),
             Center(child: Container(color: Colors.white, padding: const EdgeInsets.all(8),
               child: QrImageView(data: host.invitation, size: 190.0))),
-            Text(host.audioMode == RoomAudioMode.rtcAudio
-              ? 'Scan QR or type the short address on the same Wi-Fi, then enter the PIN.'
-              : 'Native test receiver only. Browser guests are not supported in PCM mode.'),
-            if (host.audioMode == RoomAudioMode.rtcAudio) ...[
+            Text(host.server.supportsBrowserPcm
+              ? 'Offline direct audio: keep this guide screen open. Scan QR or type the short address and PIN.'
+              : 'Scan QR or type the short address on the same Wi-Fi, then enter the PIN.'),
+            if (host.audioMode == RoomAudioMode.rtcAudio || host.server.supportsBrowserPcm) ...[
               SelectableText(host.browserAddress, style: Theme.of(context).textTheme.headlineSmall),
               SelectableText('PIN: ${host.browserPin}', style: Theme.of(context).textTheme.titleLarge),
               OutlinedButton.icon(
@@ -478,7 +482,7 @@ class _RoomSessionScreenState extends State<RoomSessionScreen> with WidgetsBindi
                 icon: const Icon(Icons.share_outlined),
                 label: const Text('Share guest link')),
             Text(host.audioMode == RoomAudioMode.pcmProgram
-              ? 'Guests must select experimental PCM before joining.' : 'Browser guests and native test listeners use microphone-only voice mode.'),
+              ? 'Browser listeners use direct local HTTP audio. Native PCM test listeners are also supported.' : 'Browser guests and native test listeners use WebRTC microphone-only voice mode.'),
             Text('Members: ${host.guests.length} / ${host.server.authority.capacity}'),
             for (final member in host.guests)
               ListTile(contentPadding: EdgeInsets.zero,

@@ -245,3 +245,9 @@ PR #16 merged at `c030c2e4968e59db4f2e82ade9abfa37c289f6b2`. CI run 52149464033 
 - Owner reports Android hotspot (mobile data unavailable) serves the browser page, but Join remains connecting. Physical audio is not verified in this topology.
 - Source candidate: preferred port 8080 with fall-back, root-page PIN and retained full QR invitation, scoped PIN throttling, local mDNS alternatives from observed private IPs, explicit connection stages and bounded initial ICE retry after known member retirement.
 - Eight Node VM browser tests passed (including manual PIN, initial ICE retry and original QR/recovery paths); Dart checks are queued in the pilot workflow. Physical Android-hotspot audio remains awaiting owner test. See architecture/web-03-hotspot.md.
+
+## WEB-04 — direct HTTP PCM hotspot candidate
+- Owner's WEB-03 screenshots show HTTP/PIN and membership successful; guide connecting, browser ICE checking then local audio link failure; no audible output.
+- Existing Android native PCM capture now supplies a separate authenticated same-origin HTTP stream for browser guests. No ICE, no cloud. Direct PCM default on integrated Android guide; prior RTC and native PCM options retained. Two-listener cap, foreground-only, trusted LAN unencrypted pilot, physical proof pending. See architecture/web-04-direct-hotspot.md.
+
+- Ten Node VM browser tests passed locally, including direct PCM framing, playback gate, mute, bounded burst and prior RTC paths. Dart server loopback and Flutter Android build queued; field confirmation required.
